@@ -28,11 +28,33 @@ After you switch accounts, the extension offers to **reload the window**. Claude
 
 When you open a project that has no account yet, the extension asks once (the Accounts tab shows “Which Claude account should this project use?”). If you skip it, the project uses **Default** and the status bar shows "(not chosen)".
 
+## Terminal (CLI)
+
+The `cca` command (long name `claude-accounts`) gives `claude` in a terminal the same accounts and per-folder choices as the extension. Both read and write the same list.
+
+**Install** (Node 20 or later): clone this repository, then run `npm install`, `npm run build` and `npm install -g .`. You can also run `node dist/cli.js` without installing.
+
+| Command | What it does |
+|---|---|
+| `cca` or `cca run [--as <profile>] [claude args…]` | Starts `claude` with the account chosen for this folder, or for the nearest parent folder that has one. Arguments that start with `-` go straight to claude: `cca -c` continues the last conversation. |
+| `cca list` | Lists accounts with email, plan and the last saved quota. `*` marks the account for this folder. |
+| `cca status` | Shows which account this folder uses and why. |
+| `cca use <profile> [--folder <dir>]` | Uses `<profile>` for this folder and its subfolders. VS Code windows that are already open pick this up after a reload. |
+| `cca forget [--folder <dir>]` | Removes the account choice for this folder. |
+| `cca add <name>` / `cca login <profile>` | Creates an account and signs in, or signs in again, in this terminal (`claude auth login`). |
+| `cca rename <profile> <new name>` / `cca remove <profile> [--yes]` | Renames or deletes an account, the same way the Accounts tab does. |
+| `cca usage [<profile> \| --all]` | Fetches the latest quota (`claude -p /usage`) and shows it. |
+| `cca env [<profile>] [--shell sh\|fish\|powershell\|cmd]` | Prints a command that sets `CLAUDE_CONFIG_DIR` in the current shell, e.g. `eval "$(cca env work)"` or `cca env work \| Invoke-Expression`. |
+
+`<profile>` is a profile name in any case, or its id.
+
+`cca` looks for `claude` on `PATH`. If it isn't there, it tries `~/.local/bin`, then the binary that ships with the Claude Code VS Code extension (the newest installed version). On Windows, a `claude.cmd` installed by npm runs through `cmd.exe`, so arguments containing `%` may be changed.
+
 ## How it works
 
 - The **Default** profile is your existing `~/.claude`. Every other profile is a folder `~/.claude-profiles/<id>`.
 - Each VS Code window sets `CLAUDE_CONFIG_DIR` for its own Claude Code, so two windows can run two accounts at the same time.
-- Project-to-account pairs are stored in the extension's own storage, not in the project's `.vscode/settings.json`.
+- The list of profiles and the folder-to-account pairs are stored in `~/.claude-profiles/state.json`, shared by every VS Code window and by `cca`. Nothing is written to the project's `.vscode/settings.json`. The first time a version with the CLI starts, the extension copies the list it kept in VS Code's own storage into this file. The old copy is left in place, so going back to an earlier version still works.
 
 ### Shared vs. separate
 
