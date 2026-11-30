@@ -21,6 +21,10 @@
     "Other"
   ],
   "main": "./dist/extension.js",
+  "bin": {
+    "claude-accounts": "dist/cli.js",
+    "cca": "dist/cli.js"
+  },
   "extensionKind": [
     "workspace"
   ],

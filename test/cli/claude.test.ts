@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { findClaude, quoteForCmd } from '../../src/cli/claude';
+import { fallbackClaude, findClaude, quoteForCmd } from '../../src/cli/claude';
 
 const has = (...files: string[]) => (p: string) => files.includes(p);
 
@@ -33,4 +33,23 @@ test('quoteForCmd giữ nguyên tham số an toàn, bọc nháy phần còn lạ
   expect(quoteForCmd('fix "a" b')).toBe('"fix ""a"" b"');
   expect(quoteForCmd('a&b')).toBe('"a&b"');
   expect(quoteForCmd('')).toBe('""');
+});
+
+test('fallbackClaude: ~/.local/bin trước, rồi bản đi kèm extension Claude Code mới nhất', () => {
+  const ext = '/h/.vscode/extensions';
+  const dirs: Record<string, string[]> = {
+    [ext]: ['anthropic.claude-code-2.1.9-linux-x64', 'anthropic.claude-code-2.1.10-linux-x64', 'other.ext-1.0.0'],
+  };
+  const readdir = (d: string) => dirs[d] ?? [];
+  const bin = (v: string) => `${ext}/anthropic.claude-code-${v}-linux-x64/resources/native-binary/claude`;
+  expect(fallbackClaude('/h', 'linux', readdir, has(bin('2.1.9'), bin('2.1.10')))).toBe(bin('2.1.10'));
+  expect(fallbackClaude('/h', 'linux', readdir, has('/h/.local/bin/claude', bin('2.1.10')))).toBe('/h/.local/bin/claude');
+  expect(fallbackClaude('/h', 'linux', readdir, has())).toBeUndefined();
+});
+
+test('fallbackClaude trên Windows dùng claude.exe', () => {
+  const ext = 'C:\\h\\.vscode\\extensions';
+  const readdir = (d: string) => (d === ext ? ['anthropic.claude-code-2.1.332-win32-x64'] : []);
+  const exe = `${ext}\\anthropic.claude-code-2.1.332-win32-x64\\resources\\native-binary\\claude.exe`;
+  expect(fallbackClaude('C:\\h', 'win32', readdir, has(exe))).toBe(exe);
 });
