@@ -30,6 +30,7 @@ function makeDeps(over: Partial<CliDeps> = {}) {
     readInfo: async (p: Profile): Promise<AccountInfo> => ({ email: emails.get(p.id), kind: { label: 'Pro' } }),
     now: () => 0,
     version: '9.9.9',
+    checkState: () => {},
     ...over,
   };
   return { deps, out, err, spawns, emails, removed };
@@ -202,4 +203,13 @@ test('--version và help', async () => {
   expect(t.out).toEqual(['9.9.9']);
   expect(await runCli(['help'], t.deps)).toBe(0);
   expect(t.out.join('\n')).toMatch(/cca use <profile>/);
+});
+
+test('file trạng thái hỏng: mọi lệnh (trừ help) báo lỗi, không chạy claude bằng Mặc định', async () => {
+  const t = makeDeps({ checkState: () => { throw new Error('state.json is not valid JSON'); } });
+  expect(await runCli([], t.deps)).toBe(1);
+  expect(await runCli(['list'], t.deps)).toBe(1);
+  expect(t.spawns).toEqual([]);
+  expect(t.err.join('\n')).toMatch(/not valid JSON/);
+  expect(await runCli(['--version'], t.deps)).toBe(0);
 });

@@ -31,17 +31,3 @@ export function resolveForCwd(
   const res = resolveActiveProfile([folder ?? cwd], profiles, bindings, dirExists);
   return folder === undefined ? res : { ...res, folder };
 }
-
-/**
- * `CLAUDE_CONFIG_DIR` đặt sẵn ngoài CLI, coi là thư mục của hồ sơ Mặc định (như extension). Bỏ qua giá trị nằm trong
- * `~/.claude-profiles`: đó là hồ sơ khác do `cca env` đặt, không phải Mặc định.
- */
-export function externalDefaultDir(env: NodeJS.ProcessEnv, home: string, platform: NodeJS.Platform): string | undefined {
-  const value = env.CLAUDE_CONFIG_DIR?.trim();
-  if (!value) return undefined;
-  const p = pathFor(platform);
-  const fold = (s: string) => (platform === 'win32' ? s.toLowerCase() : s);
-  const rel = p.relative(fold(p.join(home, '.claude-profiles')), fold(p.resolve(value)));
-  const inside = rel === '' || (!rel.startsWith('..') && !p.isAbsolute(rel));
-  return inside ? undefined : value;
-}

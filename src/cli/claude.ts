@@ -9,8 +9,8 @@ function envValue(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.Platfor
 }
 
 /**
- * Tìm `claude` trên PATH. Trả đường dẫn đầy đủ nếu chạy thẳng được (POSIX, `.exe`/`.com` trên Windows); trả `'claude'`
- * nếu chỉ có `.cmd`/`.bat` (bản cài bằng npm trên Windows), loại Node chỉ chạy được qua shell.
+ * Tìm `claude` trên PATH, trả đường dẫn đầy đủ. `.cmd`/`.bat` (bản cài bằng npm trên Windows) cũng trả đường dẫn đầy
+ * đủ: tên trần thì `cmd.exe` tìm trong thư mục hiện tại trước, nên một `claude.bat` trong repo lạ sẽ được chạy.
  */
 export function findClaude(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, exists: (p: string) => boolean): string | undefined {
   const p = platform === 'win32' ? path.win32 : path.posix;
@@ -22,8 +22,7 @@ export function findClaude(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, ex
     for (const ext of exts) {
       const file = p.join(dir, `claude${ext.toLowerCase()}`);
       if (!exists(file)) continue;
-      if (platform !== 'win32' || ['.exe', '.com'].includes(ext.toLowerCase())) return file;
-      if (['.cmd', '.bat'].includes(ext.toLowerCase())) return 'claude';
+      if (platform !== 'win32' || ['.exe', '.com', '.cmd', '.bat'].includes(ext.toLowerCase())) return file;
     }
   }
   return undefined;
@@ -64,16 +63,43 @@ export function fallbackClaude(
   return candidates[0]?.file;
 }
 
-/** Trích dẫn một tham số cho dòng lệnh `cmd.exe` (khi phải chạy `claude.cmd` qua shell). */
+/** `.cmd`/`.bat`: Node chỉ chạy được qua `cmd.exe`. */
+export function needsShell(cli: string): boolean {
+  return /\.(cmd|bat)$/i.test(cli);
+}
+
+/**
+ * Trích dẫn một tham số cho dòng lệnh `cmd.exe` → `claude.cmd`. Dấu nháy viết thành `""` để `cmd.exe` vẫn thấy số dấu
+ * nháy chẵn (ký tự như `&` nằm trong nháy, không chạy lệnh khác); dấu gạch ngược đứng trước dấu nháy hay ở cuối được
+ * nhân đôi theo quy tắc tách tham số của Windows. `%VAR%` vẫn bị `cmd.exe` thay (không tránh được).
+ */
 export function quoteForCmd(arg: string): string {
   if (/^[\w\-.,:/=@+\\]+$/.test(arg)) return arg;
-  return `"${arg.replace(/"/g, '""')}"`;
+  let out = '"';
+  let slashes = 0;
+  for (const ch of arg) {
+    if (ch === '\\') {
+      slashes++;
+      continue;
+    }
+    out += ch === '"' ? `${'\\'.repeat(slashes * 2)}""` : `${'\\'.repeat(slashes)}${ch}`;
+    slashes = 0;
+  }
+  return `${out}${'\\'.repeat(slashes * 2)}"`;
+}
+
+/** Dòng lệnh cho `claude.cmd`: đường dẫn trong nháy, tham số đã trích dẫn. Xuống dòng sẽ cắt dòng lệnh nên bị từ chối. */
+export function cmdLine(cli: string, args: string[]): string {
+  if (args.some((a) => /[\r\n]/.test(a))) {
+    throw new Error('Arguments with line breaks cannot be passed to claude.cmd. Install the native claude (claude.exe) or put the text in a file.');
+  }
+  return [`"${cli}"`, ...args.map(quoteForCmd)].join(' ');
 }
 
 /**
  * Chạy `claude` với `CLAUDE_CONFIG_DIR = configDir` (`null`: gỡ biến), trả mã thoát (lỗi khởi chạy: 127).
  * `inherit`: claude dùng chính terminal này; Ctrl+C đi tới claude, tiến trình cha bỏ qua cho tới khi claude thoát.
- * `cli` không phải đường dẫn tuyệt đối (chỉ có `claude.cmd`) thì chạy qua shell, tham số được trích dẫn.
+ * `.cmd`/`.bat` chạy qua `cmd.exe` với dòng lệnh từ `cmdLine` (ném lỗi ngay nếu tham số không truyền được).
  */
 export function spawnClaude(
   cli: string, args: string[], configDir: string | null, stdio: 'inherit' | 'ignore',
@@ -82,12 +108,12 @@ export function spawnClaude(
   const env = { ...baseEnv };
   for (const key of Object.keys(env)) if (key.toUpperCase() === 'CLAUDE_CONFIG_DIR') delete env[key];
   if (configDir !== null) env.CLAUDE_CONFIG_DIR = configDir;
-  const shell = !path.isAbsolute(cli);
+  const line = needsShell(cli) ? cmdLine(cli, args) : undefined;
   const ignoreSigint = () => {};
   if (stdio === 'inherit') process.on('SIGINT', ignoreSigint);
   return new Promise<number>((resolve) => {
-    const child = shell
-      ? spawn([cli, ...args.map(quoteForCmd)].join(' '), { env, stdio, shell: true, windowsHide: stdio === 'ignore' })
+    const child = line !== undefined
+      ? spawn(line, { env, stdio, shell: true, windowsHide: stdio === 'ignore' })
       : spawn(cli, args, { env, stdio, windowsHide: stdio === 'ignore' });
     child.on('error', () => resolve(127));
     child.on('close', (code, signal) => resolve(code ?? (signal ? 128 : 1)));

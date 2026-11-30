@@ -36,6 +36,8 @@ export interface CliDeps {
   readInfo(profile: Profile): Promise<AccountInfo>;
   now(): number;
   version: string;
+  /** Ném lỗi nếu file trạng thái không đọc được (hỏng): khi đó không lệnh nào được chạy bằng danh sách rỗng. */
+  checkState(): void;
 }
 
 class UsageError extends Error {}
@@ -69,7 +71,6 @@ const COMMANDS = new Set(['run', 'list', 'ls', 'status', 'use', 'forget', 'add',
 export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
   const [first, ...rest] = argv;
   try {
-    if (first === undefined) return await run([], deps);
     if (first === '--version' || first === '-v' || first === '-V') {
       deps.out(deps.version);
       return 0;
@@ -78,6 +79,8 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       deps.out(HELP);
       return 0;
     }
+    deps.checkState();
+    if (first === undefined) return await run([], deps);
     if (first.startsWith('-')) return await run(argv, deps);
     if (!COMMANDS.has(first)) {
       throw new UsageError(`Unknown command "${first}". Run "cca help" for commands, or "cca run ${first}" to start claude with that prompt.`);

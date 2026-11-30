@@ -65,3 +65,17 @@ test('migrateKeys chép khoá chỉ có ở nguồn, không ghi đè đích', as
   expect(to.get('claudeAccounts.profiles')).toEqual({ profiles: [{ id: 'a' }] });
   expect(to.get('claudeAccounts.bindings')).toEqual({ '/y': 'b' });
 });
+
+test('lỗi đọc khác (không phải file thiếu hay hỏng) thì get ném lỗi, không coi như rỗng', () => {
+  fs.mkdirSync(file, { recursive: true }); // đường dẫn là thư mục: readFileSync lỗi EISDIR
+  expect(() => new FileStore(file).get('a')).toThrow();
+});
+
+test('check ném lỗi khi file hỏng, im lặng khi file thiếu hoặc hợp lệ', async () => {
+  const s = new FileStore(file);
+  expect(() => s.check()).not.toThrow();
+  await s.update('a', 1);
+  expect(() => s.check()).not.toThrow();
+  fs.writeFileSync(file, '{"a":');
+  expect(() => s.check()).toThrow(/not valid JSON/);
+});

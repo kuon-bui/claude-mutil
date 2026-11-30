@@ -5,6 +5,9 @@ import type { KeyValueStore } from './store';
 /** Các khoá extension và CLI dùng chung trong file trạng thái (trùng tên khoá `globalState` cũ). */
 export const STATE_KEYS = ['claudeAccounts.profiles', 'claudeAccounts.bindings'] as const;
 
+/** File trạng thái có nhưng không phải JSON object hợp lệ. */
+export class CorruptStateError extends Error {}
+
 const RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 
 /**
@@ -15,12 +18,22 @@ const RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 export class FileStore implements KeyValueStore {
   constructor(readonly file: string) {}
 
+  /**
+   * File hỏng: `undefined` (lần ghi sau sẽ từ chối). Lỗi đọc khác (EBUSY, EACCES…) thì ném, không coi như rỗng: nếu
+   * không, lần ghi tiếp theo dựng giá trị mới từ danh sách rỗng và xoá mất hồ sơ.
+   */
   get<T>(key: string): T | undefined {
     try {
       return this.read()[key] as T | undefined;
-    } catch {
-      return undefined;
+    } catch (err) {
+      if (err instanceof CorruptStateError) return undefined;
+      throw err;
     }
+  }
+
+  /** Ném lỗi nếu file có mà không đọc được hoặc không phải JSON hợp lệ (CLI kiểm trước mọi lệnh). */
+  check(): void {
+    this.read();
   }
 
   async update(key: string, value: unknown): Promise<void> {
@@ -63,10 +76,10 @@ export class FileStore implements KeyValueStore {
     try {
       data = JSON.parse(raw);
     } catch {
-      throw new Error(`${this.file} is not valid JSON; fix or delete it.`);
+      throw new CorruptStateError(`${this.file} is not valid JSON; fix or delete it.`);
     }
     if (data === null || typeof data !== 'object' || Array.isArray(data)) {
-      throw new Error(`${this.file} is not a JSON object; fix or delete it.`);
+      throw new CorruptStateError(`${this.file} is not a JSON object; fix or delete it.`);
     }
     return data as Record<string, unknown>;
   }

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { fallbackClaude, findClaude, quoteForCmd } from '../../src/cli/claude';
+import { cmdLine, fallbackClaude, findClaude, needsShell, quoteForCmd } from '../../src/cli/claude';
 
 const has = (...files: string[]) => (p: string) => files.includes(p);
 
@@ -8,14 +8,14 @@ test('Windows: có claude.exe trên PATH thì trả đường dẫn đầy đủ
   expect(findClaude(env, 'win32', has('C:\\b\\claude.exe'))).toBe('C:\\b\\claude.exe');
 });
 
-test('Windows: chỉ có claude.cmd (cài bằng npm) thì trả tên trần để chạy qua shell', () => {
+test('Windows: chỉ có claude.cmd (cài bằng npm) thì trả đường dẫn đầy đủ, để cmd không tìm trong thư mục hiện tại', () => {
   const env = { PATH: 'C:\\npm', PATHEXT: '.COM;.EXE;.BAT;.CMD' };
-  expect(findClaude(env, 'win32', has('C:\\npm\\claude.cmd'))).toBe('claude');
+  expect(findClaude(env, 'win32', has('C:\\npm\\claude.cmd'))).toBe('C:\\npm\\claude.cmd');
 });
 
 test('Windows: thư mục đứng trước trên PATH thắng', () => {
   const env = { PATH: 'C:\\npm;C:\\bin' };
-  expect(findClaude(env, 'win32', has('C:\\npm\\claude.cmd', 'C:\\bin\\claude.exe'))).toBe('claude');
+  expect(findClaude(env, 'win32', has('C:\\npm\\claude.cmd', 'C:\\bin\\claude.exe'))).toBe('C:\\npm\\claude.cmd');
 });
 
 test('Linux: trả đường dẫn đầy đủ', () => {
@@ -52,4 +52,24 @@ test('fallbackClaude trên Windows dùng claude.exe', () => {
   const readdir = (d: string) => (d === ext ? ['anthropic.claude-code-2.1.332-win32-x64'] : []);
   const exe = `${ext}\\anthropic.claude-code-2.1.332-win32-x64\\resources\\native-binary\\claude.exe`;
   expect(fallbackClaude('C:\\h', 'win32', readdir, has(exe))).toBe(exe);
+});
+
+test('quoteForCmd nhân đôi dấu gạch ngược đứng trước dấu nháy và ở cuối', () => {
+  expect(quoteForCmd('C:\\My Dir\\')).toBe('"C:\\My Dir\\\\"');
+  expect(quoteForCmd('a\\"b c')).toBe('"a\\\\""b c"');
+  expect(quoteForCmd('a\\b c')).toBe('"a\\b c"');
+});
+
+test('cmdLine bọc nháy đường dẫn claude.cmd và từ chối tham số có xuống dòng', () => {
+  expect(cmdLine('C:\\Program Files\\npm\\claude.cmd', ['-p', 'hi there']))
+    .toBe('"C:\\Program Files\\npm\\claude.cmd" -p "hi there"');
+  expect(() => cmdLine('C:\\npm\\claude.cmd', ['-p', 'a\nb'])).toThrow(/line break/);
+  expect(() => cmdLine('C:\\npm\\claude.cmd', ['a\rb'])).toThrow(/line break/);
+});
+
+test('needsShell chỉ với .cmd/.bat', () => {
+  expect(needsShell('C:\\npm\\claude.CMD')).toBe(true);
+  expect(needsShell('C:\\x\\claude.bat')).toBe(true);
+  expect(needsShell('C:\\x\\claude.exe')).toBe(false);
+  expect(needsShell('/usr/bin/claude')).toBe(false);
 });

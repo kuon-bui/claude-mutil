@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { BindingStore } from '../../src/bindingStore';
-import { externalDefaultDir, nearestBinding, resolveForCwd } from '../../src/cli/resolve';
+import { nearestBinding, resolveForCwd } from '../../src/cli/resolve';
+import { externalDefaultDir } from '../../src/paths';
 import { ProfileStore } from '../../src/profileStore';
 import { memoryStore } from '../helpers/memoryStore';
 

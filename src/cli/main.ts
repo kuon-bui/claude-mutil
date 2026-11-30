@@ -4,12 +4,11 @@ import readline from 'node:readline/promises';
 import { readAccountInfo } from '../accountInfo';
 import { BindingStore } from '../bindingStore';
 import { FileStore } from '../fileStore';
-import { stateFile } from '../paths';
+import { externalDefaultDir, stateFile } from '../paths';
 import { DEFAULT_PROFILE_ID, ProfileStore } from '../profileStore';
 import { prepareProfileDir, removeProfileDir } from '../sharedLinks';
 import { fallbackClaude, findClaude, spawnClaude } from './claude';
 import { runCli, type CliDeps } from './commands';
-import { externalDefaultDir } from './resolve';
 
 /** Phiên bản lấy từ `package.json` lúc build (esbuild `define`). */
 declare const __CLI_VERSION__: string;
@@ -61,6 +60,7 @@ async function main(): Promise<number> {
     readInfo: (p) => readAccountInfo(p, home),
     now: Date.now,
     version: __CLI_VERSION__,
+    checkState: () => store.check(),
   };
   return runCli(process.argv.slice(2), deps);
 }

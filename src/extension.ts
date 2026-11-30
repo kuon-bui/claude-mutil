@@ -6,7 +6,7 @@ import { App } from './app';
 import { configDirOverride, createApplier, type ConfigAccess } from './applier';
 import { BindingStore } from './bindingStore';
 import { FileStore, migrateKeys, STATE_KEYS } from './fileStore';
-import { stateFile } from './paths';
+import { externalDefaultDir, stateFile } from './paths';
 import type { KeyValueStore } from './store';
 import { ProfileStore } from './profileStore';
 import { REFRESH_QUOTA_COMMAND } from './statusBar';
@@ -58,7 +58,8 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   // 1. Kho hồ sơ và cặp thư mục–hồ sơ. CLAUDE_CONFIG_DIR có sẵn lúc này đến từ ngoài VS Code (mỗi lần tải lại cửa sổ,
   //    extension host nhận lại môi trường gốc): coi đó là thư mục của hồ sơ Mặc định thay vì xoá nó.
   const home = os.homedir();
-  const externalConfigDir = process.env.CLAUDE_CONFIG_DIR?.trim() || undefined;
+  //    Giá trị trỏ vào trong ~/.claude-profiles (do `cca env` đặt rồi mở VS Code từ shell đó) là hồ sơ khác, không phải Mặc định.
+  const externalConfigDir = externalDefaultDir(process.env, home, process.platform);
   const state = sharedState(ctx.globalState, home);
   const profiles = new ProfileStore(state, home, externalConfigDir);
   const bindings = new BindingStore(state, process.platform);
