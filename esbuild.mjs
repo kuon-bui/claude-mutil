@@ -19,6 +19,20 @@ await build({
   logLevel: 'info',
 });
 
+// CLI `cca` cho Claude Code trong terminal: một file, không cần VS Code.
+const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+await build({
+  entryPoints: ['src/cli/main.ts'],
+  outfile: 'dist/cli.js',
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  target: 'node20',
+  banner: { js: '#!/usr/bin/env node' },
+  define: { __CLI_VERSION__: JSON.stringify(version) },
+  logLevel: 'info',
+});
+
 await build({
   entryPoints: ['src/webview/index.tsx'],
   outfile: 'dist/webview.js',

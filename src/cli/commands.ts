@@ -1,0 +1,378 @@
+import path from 'node:path';
+import type { AccountInfo } from '../accountInfo';
+import type { Reason } from '../activeProfile';
+import type { BindingStore } from '../bindingStore';
+import { createProfile } from '../createProfile';
+import { deleteProfile } from '../deleteProfile';
+import { LOGIN_ARGS } from '../login';
+import { profilesRoot } from '../paths';
+import type { Profile, ProfileStore } from '../profileStore';
+import { configDirEnv, createUsageRefresher } from '../usageRefresh';
+import { bold, columns, dim, paint, quotaLines, quotaSummary } from './format';
+import { nearestBinding, resolveForCwd, type CwdResolution } from './resolve';
+
+/** Mọi thứ CLI cần từ bên ngoài; `main.ts` dựng bản thật, test truyền bản giả. */
+export interface CliDeps {
+  home: string;
+  cwd: string;
+  platform: NodeJS.Platform;
+  env: NodeJS.ProcessEnv;
+  profiles: ProfileStore;
+  bindings: BindingStore;
+  out(s: string): void;
+  err(s: string): void;
+  /** Có tô màu không (stdout là TTY và không có `NO_COLOR`). */
+  color: boolean;
+  /** stderr là terminal: in dòng cho biết đang chạy claude bằng tài khoản nào. */
+  tty: boolean;
+  findCli(): string | undefined;
+  spawn(cli: string, args: string[], configDir: string | null, stdio: 'inherit' | 'ignore'): Promise<number>;
+  /** Chuẩn bị thư mục hồ sơ (`prepareProfileDir`); trả các thư mục dùng chung không nối được. */
+  prepare(profile: Profile): Promise<string[]>;
+  removeDir(dir: string, root: string): Promise<void>;
+  dirExists(p: string): boolean;
+  /** Hỏi có/không; không hỏi được (không phải terminal) thì `false`. */
+  confirm(question: string): Promise<boolean>;
+  readInfo(profile: Profile): Promise<AccountInfo>;
+  now(): number;
+  version: string;
+  /** Ném lỗi nếu file trạng thái không đọc được (hỏng): khi đó không lệnh nào được chạy bằng danh sách rỗng. */
+  checkState(): void;
+}
+
+class UsageError extends Error {}
+class CliError extends Error {}
+
+const HELP = `Usage: cca [command] [options]
+
+Run Claude Code with the account chosen for this folder, and manage accounts.
+Profiles and folder choices are shared with the Claude Account Profiles VS Code extension.
+
+Commands:
+  cca [run] [--as <profile>] [claude args...]   Start claude with this folder's account (or --as)
+  cca list                                      Show accounts, sign-in, plan and quota
+  cca status                                    Show which account this folder uses and why
+  cca use <profile> [--folder <dir>]            Use <profile> for this folder (and its subfolders)
+  cca forget [--folder <dir>]                   Stop choosing an account for this folder
+  cca add <name>                                Create an account and sign in here
+  cca login <profile>                           Sign in to <profile> again
+  cca rename <profile> <new name>               Rename an account
+  cca remove <profile> [--yes]                  Delete an account (history stays shared)
+  cca usage [<profile> | --all]                 Fetch the latest quota and show it
+  cca env [<profile>] [--shell sh|fish|powershell|cmd]
+                                                Print a command that sets CLAUDE_CONFIG_DIR in this shell
+  cca help | --version
+
+<profile> is a profile name (any case) or id. Arguments that start with "-" go straight to claude: "cca -c".`;
+
+const COMMANDS = new Set(['run', 'list', 'ls', 'status', 'use', 'forget', 'add', 'login', 'rename', 'remove', 'rm', 'usage', 'env', 'help']);
+
+/** Chạy một lệnh `cca`; trả mã thoát (0 xong, 1 lỗi, 2 dùng sai lệnh, còn lại: mã thoát của claude). */
+export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
+  const [first, ...rest] = argv;
+  try {
+    if (first === '--version' || first === '-v' || first === '-V') {
+      deps.out(deps.version);
+      return 0;
+    }
+    if (first === '--help' || first === '-h' || first === 'help') {
+      deps.out(HELP);
+      return 0;
+    }
+    deps.checkState();
+    if (first === undefined) return await run([], deps);
+    if (first.startsWith('-')) return await run(argv, deps);
+    if (!COMMANDS.has(first)) {
+      throw new UsageError(`Unknown command "${first}". Run "cca help" for commands, or "cca run ${first}" to start claude with that prompt.`);
+    }
+    switch (first) {
+      case 'run': return await run(rest, deps);
+      case 'list': case 'ls': return await list(deps);
+      case 'status': return await status(deps);
+      case 'use': return await use(rest, deps);
+      case 'forget': return await forget(rest, deps);
+      case 'add': return await add(rest, deps);
+      case 'login': return await login(rest, deps);
+      case 'rename': return await rename(rest, deps);
+      case 'remove': case 'rm': return await remove(rest, deps);
+      case 'usage': return await usage(rest, deps);
+      case 'env': return env(rest, deps);
+    }
+    return 2;
+  } catch (e) {
+    deps.err(`cca: ${(e as Error).message}`);
+    return e instanceof UsageError ? 2 : 1;
+  }
+}
+
+/** Tách `--name value` / `--name=value` khỏi tham số; trả giá trị (nếu có) và phần còn lại. */
+function takeOption(args: string[], name: string): { value?: string; rest: string[] } {
+  const rest: string[] = [];
+  let value: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === name) {
+      value = args[++i];
+      if (value === undefined) throw new UsageError(`${name} needs a value.`);
+    } else if (a.startsWith(`${name}=`)) {
+      value = a.slice(name.length + 1);
+    } else {
+      rest.push(a);
+    }
+  }
+  return { value, rest };
+}
+
+function takeFlag(args: string[], name: string): { set: boolean; rest: string[] } {
+  return { set: args.includes(name), rest: args.filter((a) => a !== name) };
+}
+
+function noExtra(rest: string[]): void {
+  if (rest.length > 0) throw new UsageError(`Unexpected argument "${rest[0]}".`);
+}
+
+function findProfile(deps: CliDeps, query: string | undefined): Profile {
+  if (query === undefined || !query.trim()) throw new UsageError('Name a profile. Run "cca list" to see them.');
+  const p = deps.profiles.find(query);
+  if (!p) throw new CliError(`No profile named "${query}". Run "cca list" to see them.`);
+  return p;
+}
+
+function requireCli(deps: CliDeps): string {
+  const cli = deps.findCli();
+  if (cli === undefined) {
+    throw new CliError('Could not find the claude command on PATH. Install Claude Code and try again.');
+  }
+  return cli;
+}
+
+function current(deps: CliDeps): CwdResolution {
+  return resolveForCwd(deps.cwd, deps.profiles, deps.bindings, deps.dirExists, deps.platform);
+}
+
+function folderArg(deps: CliDeps, value: string | undefined): string {
+  return (deps.platform === 'win32' ? path.win32 : path.posix).resolve(deps.cwd, value ?? '.');
+}
+
+async function prepare(deps: CliDeps, profile: Profile): Promise<void> {
+  const notShared = await deps.prepare(profile);
+  if (notShared.length > 0) {
+    deps.err(`cca: profile ${profile.name} could not share ${notShared.join(', ')} (already a real folder in ${profile.configDir}); its conversation history is kept separate.`);
+  }
+}
+
+function label(profile: Profile, deps: CliDeps): string {
+  return paint(profile.name, profile.color, deps.color);
+}
+
+const REASONS: Record<Reason, string> = {
+  bound: 'chosen for this folder',
+  'default-only': 'the only account',
+  'no-folder': 'no folder',
+  unbound: 'no account chosen for this folder; run "cca use <profile>"',
+  'missing-profile': 'the account chosen for this folder no longer exists',
+};
+
+async function run(args: string[], deps: CliDeps): Promise<number> {
+  // Chỉ nhận --as ở đầu, để cờ của claude (kể cả cờ trùng tên) đi nguyên vẹn.
+  let profile: Profile;
+  let claudeArgs = args;
+  if (args[0] === '--as' || args[0]?.startsWith('--as=')) {
+    const name = args[0] === '--as' ? args[1] : args[0].slice('--as='.length);
+    profile = findProfile(deps, name);
+    claudeArgs = args.slice(args[0] === '--as' ? 2 : 1);
+  } else {
+    const res = current(deps);
+    if (res.reason === 'missing-profile') deps.err(`cca: ${REASONS[res.reason]}; using ${res.profile.name}.`);
+    profile = res.profile;
+  }
+  const cli = requireCli(deps);
+  await prepare(deps, profile);
+  if (deps.tty) {
+    const { email } = await deps.readInfo(profile);
+    deps.err(dim(`● Claude as ${profile.name}${email ? ` (${email})` : ' (not signed in)'}`, deps.color));
+  }
+  return deps.spawn(cli, claudeArgs, configDirEnv(profile), 'inherit');
+}
+
+async function list(deps: CliDeps): Promise<number> {
+  const active = current(deps).profile.id;
+  const now = deps.now();
+  const rows: string[][] = [];
+  for (const p of deps.profiles.list()) {
+    const missing = !p.isDefault && !deps.dirExists(p.configDir);
+    const info = missing ? undefined : await deps.readInfo(p);
+    const mark = p.id === active ? '*' : ' ';
+    rows.push([
+      `${mark} ${label(p, deps)}`,
+      missing ? 'folder missing' : info?.email ?? dim('not signed in', deps.color),
+      info?.email ? info.kind.label : '',
+      info?.usage ? quotaSummary(info.usage) + dim(` (${ago(now - info.usage.fetchedAt)})`, deps.color) : '',
+    ]);
+  }
+  for (const line of columns(rows)) deps.out(line);
+  deps.out(dim('* = account for this folder', deps.color));
+  return 0;
+}
+
+function ago(ms: number): string {
+  if (ms < 60_000) return 'just now';
+  const m = Math.floor(ms / 60_000);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h}h ago` : `${Math.floor(h / 24)}d ago`;
+}
+
+async function status(deps: CliDeps): Promise<number> {
+  const res = current(deps);
+  const { profile } = res;
+  const info = await deps.readInfo(profile);
+  deps.out(`${bold(label(profile, deps), deps.color)}  ${info.email ?? 'not signed in'}${info.email ? `  ${info.kind.label}` : ''}`);
+  deps.out(`Folder: ${res.folder ?? deps.cwd} (${REASONS[res.reason]})`);
+  deps.out(`Config: ${profile.isDefault && profile.envDir === undefined ? `${profile.configDir} (default)` : profile.configDir}`);
+  if (info.usage) for (const line of quotaLines(info.usage, deps.now())) deps.out(`  ${line}`);
+  return 0;
+}
+
+async function use(args: string[], deps: CliDeps): Promise<number> {
+  const { value, rest } = takeOption(args, '--folder');
+  const [name, ...extra] = rest;
+  noExtra(extra);
+  const profile = findProfile(deps, name);
+  const folder = folderArg(deps, value);
+  await prepare(deps, profile);
+  await deps.bindings.set(folder, profile.id);
+  deps.out(`${folder} now uses ${label(profile, deps)}. Open VS Code windows pick this up after a reload.`);
+  return 0;
+}
+
+async function forget(args: string[], deps: CliDeps): Promise<number> {
+  const { value, rest } = takeOption(args, '--folder');
+  noExtra(rest);
+  const folder = value !== undefined ? folderArg(deps, value) : nearestBinding(deps.cwd, deps.bindings, deps.platform);
+  if (folder === undefined || !(await deps.bindings.remove(folder))) {
+    deps.out(`No account is chosen for ${folder ?? deps.cwd}.`);
+    return 0;
+  }
+  deps.out(`${folder} no longer has an account; it uses ${deps.profiles.find('default')!.name} unless a parent folder has one.`);
+  return 0;
+}
+
+async function signIn(deps: CliDeps, profile: Profile): Promise<number> {
+  const cli = deps.findCli();
+  if (cli === undefined) {
+    deps.err(`cca: could not find the claude command on PATH; install Claude Code, then run "cca login ${profile.name}".`);
+    return 1;
+  }
+  await prepare(deps, profile);
+  deps.out(`Signing in to ${label(profile, deps)}; your browser opens the sign-in page.`);
+  const code = await deps.spawn(cli, [...LOGIN_ARGS], configDirEnv(profile), 'inherit');
+  const { email } = await deps.readInfo(profile);
+  if (code === 0 && email) {
+    deps.out(`Signed in to ${label(profile, deps)} as ${email}.`);
+    return 0;
+  }
+  deps.err(`cca: sign-in did not finish. The profile was kept; run "cca login ${profile.name}" to try again.`);
+  return 1;
+}
+
+async function add(args: string[], deps: CliDeps): Promise<number> {
+  const name = args.join(' ');
+  if (!name.trim()) throw new UsageError('Give the new account a name: cca add <name>');
+  const profile = await createProfile(name, {
+    profiles: deps.profiles, root: profilesRoot(deps.home),
+    prepare: (p) => prepare(deps, p), removeDir: deps.removeDir,
+  });
+  const code = await signIn(deps, profile);
+  if (code === 0) deps.out(`Run "cca use ${profile.name}" in a project folder to use it there.`);
+  return code;
+}
+
+async function login(args: string[], deps: CliDeps): Promise<number> {
+  return signIn(deps, findProfile(deps, args.join(' ')));
+}
+
+async function rename(args: string[], deps: CliDeps): Promise<number> {
+  const [query, ...nameParts] = args;
+  const profile = findProfile(deps, query);
+  if (nameParts.length === 0) throw new UsageError('Give the new name: cca rename <profile> <new name>');
+  await deps.profiles.rename(profile.id, nameParts.join(' '));
+  deps.out(`Renamed ${profile.name} to ${deps.profiles.get(profile.id)!.name}.`);
+  return 0;
+}
+
+async function remove(args: string[], deps: CliDeps): Promise<number> {
+  const { set: yes, rest } = takeFlag(args, '--yes');
+  const profile = findProfile(deps, rest.join(' '));
+  if (profile.isDefault) throw new CliError('The Default profile cannot be deleted.');
+  if (!yes && !(await deps.confirm(`Delete ${profile.name} and its sign-in (${profile.configDir})? Shared history is kept. [y/N] `))) {
+    deps.err('cca: not deleted. Pass --yes to delete without asking.');
+    return 1;
+  }
+  await deleteProfile(profile.id, {
+    profiles: deps.profiles, bindings: deps.bindings, root: profilesRoot(deps.home), removeDir: deps.removeDir,
+  });
+  deps.out(`Deleted ${profile.name}.`);
+  return 0;
+}
+
+async function usage(args: string[], deps: CliDeps): Promise<number> {
+  const { set: all, rest } = takeFlag(args, '--all');
+  let targets: Profile[];
+  if (all) {
+    noExtra(rest);
+    targets = deps.profiles.list().filter((p) => p.isDefault || deps.dirExists(p.configDir));
+  } else {
+    targets = [rest.length > 0 ? findProfile(deps, rest.join(' ')) : current(deps).profile];
+  }
+  const signedIn: Profile[] = [];
+  for (const p of targets) if ((await deps.readInfo(p)).email) signedIn.push(p);
+  if (signedIn.length === 0) {
+    deps.err(`cca: ${targets.length === 1 ? `${targets[0].name} is not signed in` : 'no account is signed in'}.`);
+    return 1;
+  }
+  const cli = requireCli(deps);
+  const refresher = createUsageRefresher({
+    findCli: async () => cli,
+    run: async (c, a, dir) => (await deps.spawn(c, a, dir, 'ignore')) === 0,
+  });
+  const results = await Promise.all(signedIn.map((p) => refresher.refresh(p)));
+  let failed = false;
+  for (const [i, p] of signedIn.entries()) {
+    const info = await deps.readInfo(p);
+    deps.out(`${bold(label(p, deps), deps.color)}  ${info.email ?? ''}`);
+    if (results[i] !== 'ok') {
+      failed = true;
+      deps.out('  Could not fetch the latest quota; showing the last saved copy.');
+    }
+    if (info.usage) for (const line of quotaLines(info.usage, deps.now())) deps.out(`  ${line}`);
+    else deps.out('  No quota saved yet.');
+  }
+  return failed ? 1 : 0;
+}
+
+type Shell = 'sh' | 'fish' | 'powershell' | 'cmd';
+
+function env(args: string[], deps: CliDeps): number {
+  const { value: shellArg, rest } = takeOption(args, '--shell');
+  const shell = (shellArg ?? defaultShell(deps)) as Shell;
+  if (!['sh', 'fish', 'powershell', 'cmd'].includes(shell)) throw new UsageError(`Unknown shell "${shell}"; use sh, fish, powershell or cmd.`);
+  const profile = rest.length > 0 ? findProfile(deps, rest.join(' ')) : current(deps).profile;
+  const dir = configDirEnv(profile);
+  const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  const pq = (s: string) => `'${s.replace(/'/g, "''")}'`;
+  const lines: Record<Shell, [string, string]> = {
+    sh: [`export CLAUDE_CONFIG_DIR=${sq(dir ?? '')}`, 'unset CLAUDE_CONFIG_DIR'],
+    fish: [`set -gx CLAUDE_CONFIG_DIR ${sq(dir ?? '')}`, 'set -e CLAUDE_CONFIG_DIR'],
+    powershell: [`$env:CLAUDE_CONFIG_DIR = ${pq(dir ?? '')}`, 'Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue'],
+    cmd: [`set "CLAUDE_CONFIG_DIR=${dir ?? ''}"`, 'set CLAUDE_CONFIG_DIR='],
+  };
+  deps.out(dir === null ? lines[shell][1] : lines[shell][0]);
+  return 0;
+}
+
+function defaultShell(deps: CliDeps): Shell {
+  if (deps.env.SHELL?.endsWith('fish')) return 'fish';
+  if (deps.platform === 'win32' && !deps.env.SHELL) return 'powershell';
+  return 'sh';
+}

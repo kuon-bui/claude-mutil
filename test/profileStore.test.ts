@@ -141,3 +141,13 @@ test('dữ liệu còn nguyên khi tạo lại ProfileStore trên cùng kho', as
   expect(again.get(p.id)?.name).toBe('Khách B');
   expect(again.get('default')?.name).toBe('Cá nhân');
 });
+
+test('find khớp theo id hoặc tên không phân biệt hoa thường, bỏ khoảng trắng', async () => {
+  const s = new ProfileStore(memoryStore(), '/home/u');
+  const work = await s.add('Work');
+  expect(s.find(work.id)?.id).toBe(work.id);
+  expect(s.find('  wORK ')?.id).toBe(work.id);
+  expect(s.find('default')?.isDefault).toBe(true);
+  expect(s.find('nope')).toBeUndefined();
+  expect(s.find('')).toBeUndefined();
+});

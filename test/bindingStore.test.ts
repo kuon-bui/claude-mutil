@@ -39,3 +39,18 @@ test('dữ liệu còn nguyên khi tạo lại BindingStore trên cùng kho', as
   await new BindingStore(mem, 'linux').set('/a', 'x1');
   expect(new BindingStore(mem, 'linux').get('/a')).toBe('x1');
 });
+
+test('remove bỏ gắn đúng thư mục (khoá chuẩn hoá) và báo có gắn hay không', async () => {
+  const b = new BindingStore(memoryStore(), 'win32');
+  await b.set('C:\\A', 'x1'); await b.set('C:\\B', 'x1');
+  expect(await b.remove('c:\\a\\')).toBe(true);
+  expect(await b.remove('c:\\a')).toBe(false);
+  expect(b.get('C:\\A')).toBeUndefined();
+  expect(b.get('C:\\B')).toBe('x1');
+});
+
+test('entries liệt kê mọi cặp thư mục → hồ sơ', async () => {
+  const b = new BindingStore(memoryStore(), 'linux');
+  await b.set('/a', 'x1'); await b.set('/b/', 'x2');
+  expect(b.entries()).toEqual([['/a', 'x1'], ['/b', 'x2']]);
+});
