@@ -72,6 +72,14 @@ export class ProfileStore {
     return this.list().find((p) => p.id === id);
   }
 
+  /** Hồ sơ theo id, hoặc theo tên (không phân biệt hoa thường, bỏ khoảng trắng đầu cuối). */
+  find(query: string): Profile | undefined {
+    const q = query.trim();
+    if (!q) return undefined;
+    const list = this.list();
+    return list.find((p) => p.id === q) ?? list.find((p) => nameKey(p.name) === nameKey(q));
+  }
+
   async add(name: string): Promise<Profile> {
     const clean = this.validateName(name);
     const state = this.read();

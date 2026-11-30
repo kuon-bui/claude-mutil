@@ -17,6 +17,21 @@ export class BindingStore {
     await this.store.update(STORAGE_KEY, { ...this.read(), [normalizeFolderKey(folder, this.platform)]: profileId });
   }
 
+  /** Bỏ gắn một thư mục; `true` nếu thư mục đó đang được gắn. */
+  async remove(folder: string): Promise<boolean> {
+    const key = normalizeFolderKey(folder, this.platform);
+    const data = this.read();
+    if (!(key in data)) return false;
+    delete data[key];
+    await this.store.update(STORAGE_KEY, data);
+    return true;
+  }
+
+  /** Mọi cặp (khoá thư mục đã chuẩn hoá, id hồ sơ). */
+  entries(): [string, string][] {
+    return Object.entries(this.read());
+  }
+
   async removeProfile(profileId: string): Promise<void> {
     const kept = Object.fromEntries(Object.entries(this.read()).filter(([, id]) => id !== profileId));
     await this.store.update(STORAGE_KEY, kept);
