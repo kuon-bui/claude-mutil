@@ -49,7 +49,7 @@ export interface Appearance { icon?: string; color?: string }
 
 const nameKey = (name: string) => name.trim().normalize('NFC').toLocaleLowerCase();
 
-/** Danh sách hồ sơ, lưu trong `globalState`. Hồ sơ "Mặc định" (`~/.claude`) luôn có và luôn đứng đầu. */
+/** Danh sách hồ sơ, lưu trong file trạng thái dùng chung (`state.json`). Hồ sơ "Mặc định" (`~/.claude`) luôn có và luôn đứng đầu. */
 export class ProfileStore {
   /** `defaultDir`: `CLAUDE_CONFIG_DIR` có sẵn trong môi trường lúc extension kích hoạt (đặt ngoài VS Code), nếu có. */
   constructor(private readonly store: KeyValueStore, private readonly home: string, private readonly defaultDir?: string) {}

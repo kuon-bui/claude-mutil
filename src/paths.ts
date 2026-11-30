@@ -10,6 +10,11 @@ export function profilesRoot(home: string): string {
   return path.join(home, '.claude-profiles');
 }
 
+/** File trạng thái dùng chung giữa extension và CLI: `<home>/.claude-profiles/state.json`. */
+export function stateFile(home: string): string {
+  return path.join(profilesRoot(home), 'state.json');
+}
+
 /** Thư mục cấu hình của một hồ sơ: `<home>/.claude-profiles/<id>`. */
 export function profileDir(home: string, id: string): string {
   return path.join(profilesRoot(home), id);

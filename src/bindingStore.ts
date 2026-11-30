@@ -5,7 +5,7 @@ const STORAGE_KEY = 'claudeAccounts.bindings';
 
 type Bindings = Record<string, string>;
 
-/** Cặp thư mục → id hồ sơ, lưu trong `globalState` (không ghi vào `.vscode/settings.json`). */
+/** Cặp thư mục → id hồ sơ, lưu trong file trạng thái dùng chung (không ghi vào `.vscode/settings.json`). */
 export class BindingStore {
   constructor(private readonly store: KeyValueStore, private readonly platform: NodeJS.Platform) {}
 

@@ -5,6 +5,9 @@ import { moveAccounts, refreshAccounts, registerAccountsView, reportRefresh, sho
 import { App } from './app';
 import { configDirOverride, createApplier, type ConfigAccess } from './applier';
 import { BindingStore } from './bindingStore';
+import { FileStore, migrateKeys, STATE_KEYS } from './fileStore';
+import { stateFile } from './paths';
+import type { KeyValueStore } from './store';
 import { ProfileStore } from './profileStore';
 import { REFRESH_QUOTA_COMMAND } from './statusBar';
 import { runManage, runSwitch } from './switchCommand';
@@ -34,13 +37,31 @@ function warnOverride(config: ConfigAccess): void {
   });
 }
 
+/**
+ * Kho hồ sơ dùng chung với CLI `cca`: `~/.claude-profiles/state.json`. Lần đầu thì chép danh sách cũ từ `globalState`
+ * (không xoá ở đó, để quay về bản cũ vẫn chạy). Đồng bộ, vì hồ sơ phải được áp trước mọi `await`. Không chuyển được
+ * (ví dụ file hỏng) thì cảnh báo và dùng `globalState` như trước.
+ */
+function sharedState(globalState: KeyValueStore, home: string): KeyValueStore {
+  const file = new FileStore(stateFile(home));
+  try {
+    migrateKeys(globalState, file, STATE_KEYS);
+    return file;
+  } catch (err) {
+    void vscode.window.showWarningMessage(
+      `Claude Accounts could not use ${file.file} (${(err as Error).message}). Profiles are kept in VS Code only, so the cca command will not see them.`);
+    return globalState;
+  }
+}
+
 export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   // 1. Kho hồ sơ và cặp thư mục–hồ sơ. CLAUDE_CONFIG_DIR có sẵn lúc này đến từ ngoài VS Code (mỗi lần tải lại cửa sổ,
   //    extension host nhận lại môi trường gốc): coi đó là thư mục của hồ sơ Mặc định thay vì xoá nó.
   const home = os.homedir();
   const externalConfigDir = process.env.CLAUDE_CONFIG_DIR?.trim() || undefined;
-  const profiles = new ProfileStore(ctx.globalState, home, externalConfigDir);
-  const bindings = new BindingStore(ctx.globalState, process.platform);
+  const state = sharedState(ctx.globalState, home);
+  const profiles = new ProfileStore(state, home, externalConfigDir);
+  const bindings = new BindingStore(state, process.platform);
   const config = claudeCodeConfig();
   const applier = createApplier({ env: process.env, config, extensionPath: ctx.extensionPath, platform: process.platform });
 
