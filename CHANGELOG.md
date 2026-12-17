@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/kuon-bui/claude-mutil/compare/v0.7.0...v0.8.0) (2026-12-17)
+
+
+### Features
+
+* add the cca terminal CLI ([#20](https://github.com/kuon-bui/claude-mutil/issues/20)) ([f3cf2c9](https://github.com/kuon-bui/claude-mutil/commit/f3cf2c9c78f45551fdc67c3abc9525fb7df249c0))
+
 ## [0.7.0](https://github.com/kuon-bui/claude-mutil/compare/v0.6.1...v0.7.0) (2026-11-27)
 
 
