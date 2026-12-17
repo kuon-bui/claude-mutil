@@ -49,7 +49,7 @@ export interface Appearance { icon?: string; color?: string }
 
 const nameKey = (name: string) => name.trim().normalize('NFC').toLocaleLowerCase();
 
-/** Danh sách hồ sơ, lưu trong `globalState`. Hồ sơ "Mặc định" (`~/.claude`) luôn có và luôn đứng đầu. */
+/** Danh sách hồ sơ, lưu trong file trạng thái dùng chung (`state.json`). Hồ sơ "Mặc định" (`~/.claude`) luôn có và luôn đứng đầu. */
 export class ProfileStore {
   /** `defaultDir`: `CLAUDE_CONFIG_DIR` có sẵn trong môi trường lúc extension kích hoạt (đặt ngoài VS Code), nếu có. */
   constructor(private readonly store: KeyValueStore, private readonly home: string, private readonly defaultDir?: string) {}
@@ -70,6 +70,14 @@ export class ProfileStore {
 
   get(id: string): Profile | undefined {
     return this.list().find((p) => p.id === id);
+  }
+
+  /** Hồ sơ theo id, hoặc theo tên (không phân biệt hoa thường, bỏ khoảng trắng đầu cuối). */
+  find(query: string): Profile | undefined {
+    const q = query.trim();
+    if (!q) return undefined;
+    const list = this.list();
+    return list.find((p) => p.id === q) ?? list.find((p) => nameKey(p.name) === nameKey(q));
   }
 
   async add(name: string): Promise<Profile> {

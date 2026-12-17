@@ -5,7 +5,7 @@ const STORAGE_KEY = 'claudeAccounts.bindings';
 
 type Bindings = Record<string, string>;
 
-/** Cặp thư mục → id hồ sơ, lưu trong `globalState` (không ghi vào `.vscode/settings.json`). */
+/** Cặp thư mục → id hồ sơ, lưu trong file trạng thái dùng chung (không ghi vào `.vscode/settings.json`). */
 export class BindingStore {
   constructor(private readonly store: KeyValueStore, private readonly platform: NodeJS.Platform) {}
 
@@ -15,6 +15,21 @@ export class BindingStore {
 
   async set(folder: string, profileId: string): Promise<void> {
     await this.store.update(STORAGE_KEY, { ...this.read(), [normalizeFolderKey(folder, this.platform)]: profileId });
+  }
+
+  /** Bỏ gắn một thư mục; `true` nếu thư mục đó đang được gắn. */
+  async remove(folder: string): Promise<boolean> {
+    const key = normalizeFolderKey(folder, this.platform);
+    const data = this.read();
+    if (!(key in data)) return false;
+    delete data[key];
+    await this.store.update(STORAGE_KEY, data);
+    return true;
+  }
+
+  /** Mọi cặp (khoá thư mục đã chuẩn hoá, id hồ sơ). */
+  entries(): [string, string][] {
+    return Object.entries(this.read());
   }
 
   async removeProfile(profileId: string): Promise<void> {
