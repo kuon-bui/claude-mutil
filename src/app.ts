@@ -28,16 +28,18 @@ export class App {
 
   /**
    * Lấy lại quota (qua `claude -p /usage`) cho các hồ sơ đã đăng nhập và còn thư mục; vẽ lại khi bắt đầu (hiện
-   * "Refreshing…") và khi xong.
+   * "Refreshing…") và ngay khi từng hồ sơ xong, để hồ sơ nhanh không phải chờ hồ sơ chậm nhất.
    */
   async refreshUsage(profiles: Profile[]): Promise<{ profile: Profile; result: RefreshResult }[]> {
     const infos = await Promise.all(profiles.map((p) => readAccountInfo(p, this.home)));
     const targets = profiles.filter((p, i) => infos[i].email !== undefined && (p.isDefault || fs.existsSync(p.configDir)));
-    const work = Promise.all(targets.map(async (profile) => ({ profile, result: await this.usage.refresh(profile) })));
+    const work = Promise.all(targets.map(async (profile) => {
+      const result = await this.usage.refresh(profile);
+      await this.render();
+      return { profile, result };
+    }));
     await this.render();
-    const results = await work;
-    await this.render();
-    return results;
+    return work;
   }
 
   private readonly autoTried = new Map<string, number>();
