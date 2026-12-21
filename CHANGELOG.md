@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.8.0](https://github.com/kuon-bui/claude-mutil/compare/v0.7.0...v0.8.0) (2026-12-21)
+
+
+### Features
+
+* add the cca terminal CLI ([#20](https://github.com/kuon-bui/claude-mutil/issues/20)) ([f3cf2c9](https://github.com/kuon-bui/claude-mutil/commit/f3cf2c9c78f45551fdc67c3abc9525fb7df249c0))
+* show each account's quota as soon as it is refreshed ([#22](https://github.com/kuon-bui/claude-mutil/issues/22)) ([c74b218](https://github.com/kuon-bui/claude-mutil/commit/c74b218b188789bb4695a7d85d954dbe849d0939))
+
 ## [0.7.0](https://github.com/kuon-bui/claude-mutil/compare/v0.6.1...v0.7.0) (2026-11-27)
 
 
