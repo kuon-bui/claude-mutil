@@ -40,6 +40,30 @@ test('processEnv áp dụng theo từng cửa sổ', () => {
   expect(createApplier(deps({})).perWindow).toBe(true);
 });
 
+function fakeTerminalEnv() {
+  const vars = new Map<string, string>();
+  return { vars, replace: (k: string, v: string) => { vars.set(k, v); }, delete: (k: string) => { vars.delete(k); } };
+}
+
+test('terminal của cửa sổ nhận CLAUDE_CONFIG_DIR của hồ sơ đang dùng, về Mặc định thì gỡ', () => {
+  const terminalEnv = fakeTerminalEnv();
+  const applier = createApplier({ ...deps({}), terminalEnv });
+  void applier.apply(profile('/p/x1'));
+  expect(terminalEnv.vars.get('CLAUDE_CONFIG_DIR')).toBe('/p/x1');
+  void applier.apply(defaultProfile);
+  expect(terminalEnv.vars.has('CLAUDE_CONFIG_DIR')).toBe(false);
+  void applier.apply({ ...defaultProfile, envDir: '/data/claude' });
+  expect(terminalEnv.vars.get('CLAUDE_CONFIG_DIR')).toBe('/data/claude');
+});
+
+test('VS Code được mở từ terminal của hồ sơ khác: Mặc định che biến bị lọt bằng giá trị rỗng', () => {
+  const terminalEnv = fakeTerminalEnv();
+  const env: NodeJS.ProcessEnv = { CLAUDE_CONFIG_DIR: '/h/.claude-profiles/x1' };
+  void createApplier({ ...deps(env), terminalEnv, leakedConfigDir: true }).apply(defaultProfile);
+  expect(terminalEnv.vars.get('CLAUDE_CONFIG_DIR')).toBe('');
+  expect('CLAUDE_CONFIG_DIR' in env).toBe(false);
+});
+
 test('configDirOverride: có CLAUDE_CONFIG_DIR tuyệt đối trong environmentVariables thì trả giá trị đó', () => {
   const config = fakeConfig({ environmentVariables: [
     { name: 'ANTHROPIC_MODEL', value: 'm' }, { name: 'CLAUDE_CONFIG_DIR', value: '/khác' }] });

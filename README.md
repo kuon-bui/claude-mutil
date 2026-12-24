@@ -30,7 +30,9 @@ When you open a project that has no account yet, the extension asks once (the Ac
 
 ## Terminal (CLI)
 
-The `cca` command (long name `claude-accounts`) gives `claude` in a terminal the same accounts and per-folder choices as the extension. Both read and write the same list.
+**Inside VS Code** you don't need to install anything: `claude` typed in a new VS Code terminal uses the account of that window. Terminals that were already open when you switched accounts keep the previous account until you relaunch them (VS Code marks them with a warning icon) or open a new one.
+
+**In any other terminal**, the `cca` command (long name `claude-accounts`) gives `claude` in a terminal the same accounts and per-folder choices as the extension. Both read and write the same list.
 
 **Install** (Node 20 or later): clone this repository, then run `npm install`, `npm run build` and `npm install -g .`. You can also run `node dist/cli.js` without installing.
 
@@ -39,7 +41,7 @@ The `cca` command (long name `claude-accounts`) gives `claude` in a terminal the
 | `cca` or `cca run [--as <profile>] [claude args…]` | Starts `claude` with the account chosen for this folder, or for the nearest parent folder that has one. Arguments that start with `-` go straight to claude: `cca -c` continues the last conversation. |
 | `cca list` | Lists accounts with email, plan and the last saved quota. `*` marks the account for this folder. |
 | `cca status` | Shows which account this folder uses and why. |
-| `cca use <profile> [--folder <dir>]` | Uses `<profile>` for this folder and its subfolders. VS Code windows that are already open pick this up after a reload. |
+| `cca use [<profile>] [--folder <dir>]` | Uses `<profile>` for this folder and its subfolders. Without a name, it shows a menu: arrow keys to move, Enter to choose, Esc to cancel. VS Code windows that are already open pick this up after a reload. |
 | `cca forget [--folder <dir>]` | Removes the account choice for this folder. |
 | `cca add <name>` / `cca login <profile>` | Creates an account and signs in, or signs in again, in this terminal (`claude auth login`). |
 | `cca rename <profile> <new name>` / `cca remove <profile> [--yes]` | Renames or deletes an account, the same way the Accounts tab does. |

@@ -64,7 +64,12 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
   const profiles = new ProfileStore(state, home, externalConfigDir);
   const bindings = new BindingStore(state, process.platform);
   const config = claudeCodeConfig();
-  const applier = createApplier({ env: process.env, config, extensionPath: ctx.extensionPath, platform: process.platform });
+  ctx.environmentVariableCollection.description = 'Runs `claude` with the account this window uses';
+  const applier = createApplier({
+    env: process.env, config, extensionPath: ctx.extensionPath, platform: process.platform,
+    terminalEnv: ctx.environmentVariableCollection,
+    leakedConfigDir: externalConfigDir === undefined && Boolean(process.env.CLAUDE_CONFIG_DIR),
+  });
 
   // 2–3. Xác định hồ sơ và áp dụng NGAY, trước mọi await, để biến môi trường có trước khi Claude Code khởi tiến trình.
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);

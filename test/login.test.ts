@@ -1,10 +1,16 @@
 import { expect, test } from 'vitest';
-import { LOGIN_ARGS, POLL_MS, resolveCli, runLogin, TIMEOUT_MS, type LoginDeps } from '../src/login';
+import { LOGIN_ARGS, loginTerminalEnv, POLL_MS, resolveCli, runLogin, TIMEOUT_MS, type LoginDeps } from '../src/login';
 import type { Profile } from '../src/profileStore';
 
 const profile: Profile = { id: 'x1', name: 'Công ty A', color: 'charts.green', icon: 'account', configDir: 'C:\\Users\\Nguyễn Văn A\\.claude-profiles\\x1', isDefault: false };
 const defaultProfile: Profile = { id: 'default', name: 'Default', color: 'charts.blue', icon: 'account', configDir: 'C:\\Users\\a\\.claude', isDefault: true };
 const CLI = 'C:\\ext\\resources\\native-binary\\claude.exe';
+
+test('loginTerminalEnv: đủ môi trường, thay CLAUDE_CONFIG_DIR, bỏ biến nội bộ của VS Code', () => {
+  const base = { Path: 'C:\\bin', claude_config_dir: 'C:\\p\\other', ELECTRON_RUN_AS_NODE: '1', VSCODE_PID: '9', EMPTY: undefined };
+  expect(loginTerminalEnv(base, { CLAUDE_CONFIG_DIR: 'C:\\p\\x1' })).toEqual({ Path: 'C:\\bin', CLAUDE_CONFIG_DIR: 'C:\\p\\x1' });
+  expect(loginTerminalEnv(base, { CLAUDE_CONFIG_DIR: null })).toEqual({ Path: 'C:\\bin' });
+});
 
 /**
  * Deps giả có kịch bản: `emails[i]` là kết quả lần đọc thứ i (lần 0 là mốc trước khi mở terminal),
