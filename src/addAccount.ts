@@ -7,7 +7,7 @@ import type { App } from './app';
 import { createProfile } from './createProfile';
 import { profilesRoot } from './paths';
 import { removeProfileDir } from './sharedLinks';
-import { resolveCli, runLogin, type LoginDeps, type LoginResult } from './login';
+import { loginTerminalEnv, resolveCli, runLogin, type LoginDeps, type LoginResult } from './login';
 import type { Profile } from './profileStore';
 
 function claudeOnPath(): Promise<boolean> {
@@ -29,9 +29,10 @@ export function vscodeLoginDeps(app: App, profile: Profile): LoginDeps {
     findCli,
     openTerminal(name, env, cli, args) {
       const direct = path.isAbsolute(cli);
+      const base = { name, env: loginTerminalEnv(process.env, env), strictEnv: true, isTransient: true };
       const terminal = direct
-        ? vscode.window.createTerminal({ name, env, shellPath: cli, shellArgs: args, isTransient: true })
-        : vscode.window.createTerminal({ name, env, isTransient: true });
+        ? vscode.window.createTerminal({ ...base, shellPath: cli, shellArgs: args })
+        : vscode.window.createTerminal(base);
       if (!direct) terminal.sendText(`${cli} ${args.join(' ')}`);
       terminal.show();
       return {

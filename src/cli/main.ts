@@ -8,6 +8,7 @@ import { externalDefaultDir, stateFile } from '../paths';
 import { DEFAULT_PROFILE_ID, ProfileStore } from '../profileStore';
 import { prepareProfileDir, removeProfileDir } from '../sharedLinks';
 import { fallbackClaude, findClaude, spawnClaude } from './claude';
+import { pick } from './pick';
 import { runCli, type CliDeps } from './commands';
 
 /** Phiên bản lấy từ `package.json` lúc build (esbuild `define`). */
@@ -57,6 +58,9 @@ async function main(): Promise<number> {
     removeDir: removeProfileDir,
     dirExists: fs.existsSync,
     confirm,
+    pick: process.stdin.isTTY && process.stderr.isTTY
+      ? (title, rows, initial) => pick(process.stdin, process.stderr, title, rows, initial)
+      : undefined,
     readInfo: (p) => readAccountInfo(p, home),
     now: Date.now,
     version: __CLI_VERSION__,

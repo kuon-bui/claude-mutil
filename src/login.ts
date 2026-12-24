@@ -24,6 +24,23 @@ export interface LoginDeps {
   sleep(ms: number): Promise<void>;
 }
 
+/**
+ * Môi trường đầy đủ cho terminal đăng nhập, dùng với `strictEnv`. Bắt buộc phải `strictEnv`: VS Code áp
+ * `environmentVariableCollection` (tài khoản của cửa sổ, xem `createApplier`) đè lên `env` của mọi terminal khác, nên
+ * nếu không thì đăng nhập hồ sơ này sẽ ghi vào hồ sơ cửa sổ đang dùng. Bỏ biến nội bộ của VS Code như VS Code vẫn làm.
+ */
+export function loginTerminalEnv(base: NodeJS.ProcessEnv, overrides: Record<string, string | null>): Record<string, string> {
+  const replaced = new Set(Object.keys(overrides).map((k) => k.toUpperCase()));
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(base)) {
+    const name = key.toUpperCase();
+    if (value === undefined || replaced.has(name) || /^(ELECTRON|VSCODE)_/.test(name)) continue;
+    env[key] = value;
+  }
+  for (const [key, value] of Object.entries(overrides)) if (value !== null) env[key] = value;
+  return env;
+}
+
 export type LoginResult = 'signed-in' | 'timeout' | 'no-cli' | 'failed';
 
 /**

@@ -91,6 +91,42 @@ test('use gắn thư mục hiện tại, --folder gắn thư mục khác', async
   expect(t.deps.bindings.get('/other')).toBe(work.id);
 });
 
+test('use không kèm tên: hiện menu, trỏ sẵn vào hồ sơ của thư mục, gắn hồ sơ được chọn', async () => {
+  const seen: { title: string; rows: string[]; initial: number }[] = [];
+  const t = makeDeps({ pick: async (title, rows, initial) => { seen.push({ title, rows, initial }); return 2; } });
+  const work = await t.deps.profiles.add('Work');
+  const home = await t.deps.profiles.add('Home');
+  await t.deps.bindings.set('/repo', work.id);
+  t.emails.set(work.id, 'me@corp.com');
+  expect(await runCli(['use'], t.deps)).toBe(0);
+  expect(seen[0].title).toContain('/repo/src');
+  expect(seen[0].rows).toHaveLength(3);
+  expect(seen[0].rows[1]).toMatch(/Work.*me@corp\.com/);
+  expect(seen[0].initial).toBe(1);
+  expect(t.deps.bindings.get('/repo/src')).toBe(home.id);
+});
+
+test('use --folder không kèm tên: menu trỏ vào hồ sơ của thư mục đó', async () => {
+  let initial = -1;
+  const t = makeDeps({ pick: async (_title, _rows, i) => { initial = i; return i; } });
+  const work = await t.deps.profiles.add('Work');
+  await t.deps.bindings.set('/other', work.id);
+  await runCli(['use', '--folder', '/other/sub'], t.deps);
+  expect(initial).toBe(1);
+  expect(t.deps.bindings.get('/other/sub')).toBe(work.id);
+});
+
+test('use: thoát menu thì không đổi gì, mã 1', async () => {
+  const t = makeDeps({ pick: async () => undefined });
+  expect(await runCli(['use'], t.deps)).toBe(1);
+  expect(t.deps.bindings.get('/repo/src')).toBeUndefined();
+});
+
+test('use không kèm tên khi không có terminal: mã 2 như cũ', async () => {
+  const t = makeDeps();
+  expect(await runCli(['use'], t.deps)).toBe(2);
+});
+
 test('forget bỏ gắn thư mục gắn gần nhất', async () => {
   const t = makeDeps();
   const work = await t.deps.profiles.add('Work');
@@ -202,7 +238,7 @@ test('--version và help', async () => {
   await runCli(['--version'], t.deps);
   expect(t.out).toEqual(['9.9.9']);
   expect(await runCli(['help'], t.deps)).toBe(0);
-  expect(t.out.join('\n')).toMatch(/cca use <profile>/);
+  expect(t.out.join('\n')).toMatch(/cca use \[<profile>\]/);
 });
 
 test('file trạng thái hỏng: mọi lệnh (trừ help) báo lỗi, không chạy claude bằng Mặc định', async () => {

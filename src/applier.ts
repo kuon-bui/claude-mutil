@@ -6,7 +6,24 @@ export interface ConfigAccess {
   get<T>(key: string): T | undefined;
   updateGlobal(key: string, value: unknown): Thenable<void>;
 }
-export interface ApplierDeps { env: NodeJS.ProcessEnv; config: ConfigAccess; extensionPath: string; platform: NodeJS.Platform }
+/** Phần cần của `ExtensionContext.environmentVariableCollection`: biến môi trường cho terminal của cửa sổ này. */
+export interface TerminalEnv {
+  replace(variable: string, value: string): void;
+  delete(variable: string): void;
+}
+export interface ApplierDeps {
+  env: NodeJS.ProcessEnv;
+  config: ConfigAccess;
+  extensionPath: string;
+  platform: NodeJS.Platform;
+  terminalEnv?: TerminalEnv;
+  /**
+   * Cửa sổ được mở từ một terminal mang `CLAUDE_CONFIG_DIR` của hồ sơ khác (`code <project>`): terminal ở đây thừa
+   * hưởng giá trị đó. Extension không gỡ được biến khỏi terminal, nên hồ sơ Mặc định che nó bằng giá trị rỗng; Claude
+   * Code coi rỗng như không đặt (đã thử với 2.1.357).
+   */
+  leakedConfigDir?: boolean;
+}
 export interface ProfileApplier {
   apply(profile: Profile): Promise<void>;
   readonly perWindow: boolean;
@@ -18,6 +35,8 @@ const VAR = 'CLAUDE_CONFIG_DIR';
  * Cách `processEnv` (bản thử Task 1): đặt `CLAUDE_CONFIG_DIR` trong `process.env` của extension host cửa sổ này.
  * Claude Code chép `process.env` mỗi lần khởi tiến trình, nên mỗi cửa sổ có thể dùng một hồ sơ.
  * Gán biến chạy đồng bộ ngay khi gọi `apply`, trước mọi `await`, để kịp trước khi Claude Code khởi tiến trình.
+ * Terminal không thừa hưởng `process.env` của extension host nên nhận cùng giá trị qua `terminalEnv`: gõ `claude` trong
+ * terminal mới của cửa sổ cũng ra đúng tài khoản. Terminal đang mở giữ giá trị cũ cho tới khi được mở lại.
  */
 export function createApplier(deps: ApplierDeps): ProfileApplier {
   return {
@@ -26,6 +45,9 @@ export function createApplier(deps: ApplierDeps): ProfileApplier {
       const value = profile.isDefault ? profile.envDir : profile.configDir;
       if (value === undefined) delete deps.env[VAR];
       else deps.env[VAR] = value;
+      const terminalValue = value ?? (deps.leakedConfigDir ? '' : undefined);
+      if (terminalValue === undefined) deps.terminalEnv?.delete(VAR);
+      else deps.terminalEnv?.replace(VAR, terminalValue);
       return Promise.resolve();
     },
   };

@@ -33,6 +33,8 @@ export interface CliDeps {
   dirExists(p: string): boolean;
   /** Hỏi có/không; không hỏi được (không phải terminal) thì `false`. */
   confirm(question: string): Promise<boolean>;
+  /** Menu chọn một hàng, trả vị trí hoặc `undefined` khi thoát; không có khi không phải terminal. */
+  pick?(title: string, rows: string[], initial: number): Promise<number | undefined>;
   readInfo(profile: Profile): Promise<AccountInfo>;
   now(): number;
   version: string;
@@ -52,7 +54,8 @@ Commands:
   cca [run] [--as <profile>] [claude args...]   Start claude with this folder's account (or --as)
   cca list                                      Show accounts, sign-in, plan and quota
   cca status                                    Show which account this folder uses and why
-  cca use <profile> [--folder <dir>]            Use <profile> for this folder (and its subfolders)
+  cca use [<profile>] [--folder <dir>]          Use <profile> for this folder (and its subfolders);
+                                                without a name, choose from a menu
   cca forget [--folder <dir>]                   Stop choosing an account for this folder
   cca add <name>                                Create an account and sign in here
   cca login <profile>                           Sign in to <profile> again
@@ -147,7 +150,11 @@ function requireCli(deps: CliDeps): string {
 }
 
 function current(deps: CliDeps): CwdResolution {
-  return resolveForCwd(deps.cwd, deps.profiles, deps.bindings, deps.dirExists, deps.platform);
+  return resolutionFor(deps, deps.cwd);
+}
+
+function resolutionFor(deps: CliDeps, folder: string): CwdResolution {
+  return resolveForCwd(folder, deps.profiles, deps.bindings, deps.dirExists, deps.platform);
 }
 
 function folderArg(deps: CliDeps, value: string | undefined): string {
@@ -195,22 +202,26 @@ async function run(args: string[], deps: CliDeps): Promise<number> {
   return deps.spawn(cli, claudeArgs, configDirEnv(profile), 'inherit');
 }
 
-async function list(deps: CliDeps): Promise<number> {
-  const active = current(deps).profile.id;
+/** Mỗi hồ sơ một dòng căn cột: tên, email, loại gói, quota đã lưu; `mark` thêm chữ đứng trước tên. */
+async function accountRows(deps: CliDeps, profiles: Profile[], mark: (p: Profile) => string): Promise<string[]> {
   const now = deps.now();
   const rows: string[][] = [];
-  for (const p of deps.profiles.list()) {
+  for (const p of profiles) {
     const missing = !p.isDefault && !deps.dirExists(p.configDir);
     const info = missing ? undefined : await deps.readInfo(p);
-    const mark = p.id === active ? '*' : ' ';
     rows.push([
-      `${mark} ${label(p, deps)}`,
+      `${mark(p)}${label(p, deps)}`,
       missing ? 'folder missing' : info?.email ?? dim('not signed in', deps.color),
       info?.email ? info.kind.label : '',
       info?.usage ? quotaSummary(info.usage) + dim(` (${ago(now - info.usage.fetchedAt)})`, deps.color) : '',
     ]);
   }
-  for (const line of columns(rows)) deps.out(line);
+  return columns(rows);
+}
+
+async function list(deps: CliDeps): Promise<number> {
+  const active = current(deps).profile.id;
+  for (const line of await accountRows(deps, deps.profiles.list(), (p) => (p.id === active ? '* ' : '  '))) deps.out(line);
   deps.out(dim('* = account for this folder', deps.color));
   return 0;
 }
@@ -238,12 +249,24 @@ async function use(args: string[], deps: CliDeps): Promise<number> {
   const { value, rest } = takeOption(args, '--folder');
   const [name, ...extra] = rest;
   noExtra(extra);
-  const profile = findProfile(deps, name);
   const folder = folderArg(deps, value);
+  const profile = name === undefined && deps.pick ? await pickProfile(deps, deps.pick, folder) : findProfile(deps, name);
+  if (profile === undefined) {
+    deps.err('cca: nothing changed.');
+    return 1;
+  }
   await prepare(deps, profile);
   await deps.bindings.set(folder, profile.id);
   deps.out(`${folder} now uses ${label(profile, deps)}. Open VS Code windows pick this up after a reload.`);
   return 0;
+}
+
+async function pickProfile(deps: CliDeps, pick: NonNullable<CliDeps['pick']>, folder: string): Promise<Profile | undefined> {
+  const profiles = deps.profiles.list();
+  const active = resolutionFor(deps, folder).profile.id;
+  const rows = await accountRows(deps, profiles, () => '');
+  const index = await pick(`Account for ${folder}`, rows, profiles.findIndex((p) => p.id === active));
+  return index === undefined ? undefined : profiles[index];
 }
 
 async function forget(args: string[], deps: CliDeps): Promise<number> {
