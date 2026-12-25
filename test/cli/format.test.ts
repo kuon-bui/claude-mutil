@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import type { AccountUsage } from '../../src/accountInfo';
 import { paint, quotaLines, quotaSummary } from '../../src/cli/format';
 
 test('paint tắt màu thì không có mã ANSI', () => {
@@ -10,11 +11,11 @@ test('paint đổi màu hồ sơ sang ANSI', () => {
   expect(paint('Work', 'không-có', true)).toBe('Work');
 });
 
-const usage = {
+const usage: AccountUsage = {
   fetchedAt: 0,
   limits: [
-    { label: 'Session (5h)', percent: 12.4, resetsAt: 2 * 3_600_000 },
-    { label: 'Weekly', percent: 40 },
+    { kind: 'session', label: 'Session (5h)', percent: 12.4, resetsAt: 2 * 3_600_000 },
+    { kind: 'weekly', label: 'Weekly', percent: 40 },
   ],
 };
 

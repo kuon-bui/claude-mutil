@@ -39,19 +39,47 @@ When you open a project that has no account yet, the extension asks once (the Ac
 | Command | What it does |
 |---|---|
 | `cca` or `cca run [--as <profile>] [claude args…]` | Starts `claude` with the account chosen for this folder, or for the nearest parent folder that has one. Arguments that start with `-` go straight to claude: `cca -c` continues the last conversation. |
-| `cca list` | Lists accounts with email, plan and the last saved quota. `*` marks the account for this folder. |
+| `cca list [--json] [--folder <dir>]` | Lists accounts with email, plan and the last saved quota. `*` marks the account for this folder. `--json`: see [JSON output](#json-output). |
 | `cca status` | Shows which account this folder uses and why. |
 | `cca use [<profile>] [--folder <dir>]` | Uses `<profile>` for this folder and its subfolders. Without a name, it shows a menu: arrow keys to move, Enter to choose, Esc to cancel. VS Code windows that are already open pick this up after a reload. |
 | `cca forget [--folder <dir>]` | Removes the account choice for this folder. |
 | `cca add <name>` / `cca login <profile>` | Creates an account and signs in, or signs in again, in this terminal (`claude auth login`). |
 | `cca rename <profile> <new name>` / `cca remove <profile> [--yes]` | Renames or deletes an account, the same way the Accounts tab does. |
-| `cca usage [<profile> \| --all]` | Fetches the latest quota (`claude -p /usage`) and shows it. |
+| `cca usage [<profile> \| --all] [--json]` | Fetches the latest quota (`claude -p /usage`) and shows it. |
 | `cca acp [--as <profile>]` | Runs the Claude agent for Zed with this folder's account. Zed starts it for you; see [Zed](#zed). |
 | `cca env [<profile>] [--shell sh\|fish\|powershell\|cmd]` | Prints a command that sets `CLAUDE_CONFIG_DIR` in the current shell, e.g. `eval "$(cca env work)"` or `cca env work \| Invoke-Expression`. |
 
 `<profile>` is a profile name in any case, or its id.
 
 `cca` looks for `claude` on `PATH`. If it isn't there, it tries `~/.local/bin`, then the binary that ships with the Claude Code VS Code extension (the newest installed version). On Windows, a `claude.cmd` installed by npm runs through `cmd.exe`, so arguments containing `%` may be changed.
+
+### JSON output
+
+`cca list --json` and `cca usage --json` print one JSON object on stdout, for other programs to read. Errors go to stderr with exit code 1 or 2, and then stdout is empty.
+
+```json
+{
+  "schemaVersion": 1,
+  "active": { "id": "1a2b3c4d", "reason": "bound", "folder": "/home/me/project" },
+  "accounts": [
+    {
+      "id": "1a2b3c4d", "name": "Work", "color": "charts.green", "isDefault": false,
+      "configDir": "/home/me/.claude-profiles/1a2b3c4d",
+      "available": true, "signedIn": true, "email": "me@example.com", "plan": "Team",
+      "usage": {
+        "fetchedAt": 1798163944256,
+        "limits": [{ "kind": "session", "label": "Session (5h)", "percent": 32, "resetsAt": 1798170000000 }]
+      }
+    }
+  ]
+}
+```
+
+- `active` is the account for `--folder` (default: the current folder), with the same `reason` as `cca status`: `bound`, `unbound`, `default-only` or `missing-profile`.
+- `configDir` is the value of `CLAUDE_CONFIG_DIR` that runs Claude Code as the account. `null` means the variable must be unset.
+- `kind` is `session`, `weekly`, `weekly_scoped` (one model only) or `other` (any other limit of the plan, such as a team's daily one). Times are milliseconds since 1970.
+- `cca list` only reads saved files. `cca usage` fetches first and adds `refreshed` to each account it was asked for.
+- The output contains email addresses, but never tokens. New fields may be added; `schemaVersion` changes when existing ones do.
 
 ## Zed
 

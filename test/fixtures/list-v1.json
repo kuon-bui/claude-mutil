@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "active": { "id": "0000000a", "reason": "bound", "folder": "/repo" },
+  "accounts": [
+    {
+      "id": "default",
+      "name": "Default",
+      "color": "charts.blue",
+      "isDefault": true,
+      "configDir": null,
+      "available": true,
+      "signedIn": true,
+      "email": "me@example.com",
+      "plan": "Pro"
+    },
+    {
+      "id": "0000000a",
+      "name": "Work",
+      "color": "charts.green",
+      "isDefault": false,
+      "configDir": "/home/u/.claude-profiles/0000000a",
+      "available": true,
+      "signedIn": true,
+      "email": "work@example.com",
+      "plan": "Team",
+      "organization": "Example Org",
+      "usage": {
+        "fetchedAt": 1000,
+        "limits": [
+          { "kind": "session", "label": "Session (5h)", "percent": 32.5, "resetsAt": 2000 },
+          { "kind": "weekly_scoped", "label": "Weekly (Opus)", "percent": 100 }
+        ]
+      }
+    },
+    {
+      "id": "0000000b",
+      "name": "Dự phòng",
+      "color": "charts.orange",
+      "isDefault": false,
+      "configDir": "/home/u/.claude-profiles/0000000b",
+      "available": true,
+      "signedIn": false
+    }
+  ]
+}

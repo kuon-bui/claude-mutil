@@ -93,9 +93,9 @@ test('quota: đọc danh sách limits trong cachedUsageUtilization', async () =>
     usage: {
       fetchedAt: 1000,
       limits: [
-        { label: 'Session (5h)', percent: 40, resetsAt: Date.parse('2026-11-16T05:30:00.917Z') },
-        { label: 'Weekly', percent: 7, resetsAt: Date.parse('2026-11-21T08:00:00Z') },
-        { label: 'Weekly (Fable)', percent: 0, resetsAt: undefined },
+        { kind: 'session', label: 'Session (5h)', percent: 40, resetsAt: Date.parse('2026-11-16T05:30:00.917Z') },
+        { kind: 'weekly', label: 'Weekly', percent: 7, resetsAt: Date.parse('2026-11-21T08:00:00Z') },
+        { kind: 'weekly_scoped', label: 'Weekly (Fable)', percent: 0, resetsAt: undefined },
       ],
     },
   });
@@ -108,8 +108,8 @@ test('quota: bản cũ không có limits thì đọc five_hour, seven_day', asyn
     seven_day_opus: null,
   }));
   expect((await readAccountInfo(p, home)).usage?.limits).toEqual([
-    { label: 'Session (5h)', percent: 12, resetsAt: Date.parse('2026-11-16T05:30:00Z') },
-    { label: 'Weekly', percent: 3, resetsAt: undefined },
+    { kind: 'session', label: 'Session (5h)', percent: 12, resetsAt: Date.parse('2026-11-16T05:30:00Z') },
+    { kind: 'weekly', label: 'Weekly', percent: 3, resetsAt: undefined },
   ]);
 });
 
