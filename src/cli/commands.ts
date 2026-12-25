@@ -8,6 +8,7 @@ import { LOGIN_ARGS } from '../login';
 import { profilesRoot } from '../paths';
 import type { Profile, ProfileStore } from '../profileStore';
 import { configDirEnv, createUsageRefresher } from '../usageRefresh';
+import { ACP_PACKAGE, acpCommand } from './acp';
 import { bold, columns, dim, paint, quotaLines, quotaSummary } from './format';
 import { nearestBinding, resolveForCwd, type CwdResolution } from './resolve';
 
@@ -26,7 +27,10 @@ export interface CliDeps {
   /** stderr là terminal: in dòng cho biết đang chạy claude bằng tài khoản nào. */
   tty: boolean;
   findCli(): string | undefined;
-  spawn(cli: string, args: string[], configDir: string | null, stdio: 'inherit' | 'ignore'): Promise<number>;
+  /** Tìm một lệnh khác trên PATH (`npx`, `claude-agent-acp`), trả đường dẫn đầy đủ. */
+  findTool(name: string): string | undefined;
+  /** `cwd`: thư mục chạy, mặc định là thư mục hiện tại. */
+  spawn(cli: string, args: string[], configDir: string | null, stdio: 'inherit' | 'ignore', cwd?: string): Promise<number>;
   /** Chuẩn bị thư mục hồ sơ (`prepareProfileDir`); trả các thư mục dùng chung không nối được. */
   prepare(profile: Profile): Promise<string[]>;
   removeDir(dir: string, root: string): Promise<void>;
@@ -64,11 +68,13 @@ Commands:
   cca usage [<profile> | --all]                 Fetch the latest quota and show it
   cca env [<profile>] [--shell sh|fish|powershell|cmd]
                                                 Print a command that sets CLAUDE_CONFIG_DIR in this shell
+  cca acp [--as <profile>]                      Run the Claude agent for Zed with this folder's account
+                                                (started by Zed; see the README)
   cca help | --version
 
 <profile> is a profile name (any case) or id. Arguments that start with "-" go straight to claude: "cca -c".`;
 
-const COMMANDS = new Set(['run', 'list', 'ls', 'status', 'use', 'forget', 'add', 'login', 'rename', 'remove', 'rm', 'usage', 'env', 'help']);
+const COMMANDS = new Set(['run', 'list', 'ls', 'status', 'use', 'forget', 'add', 'login', 'rename', 'remove', 'rm', 'usage', 'env', 'acp', 'help']);
 
 /** Chạy một lệnh `cca`; trả mã thoát (0 xong, 1 lỗi, 2 dùng sai lệnh, còn lại: mã thoát của claude). */
 export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
@@ -100,6 +106,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
       case 'remove': case 'rm': return await remove(rest, deps);
       case 'usage': return await usage(rest, deps);
       case 'env': return env(rest, deps);
+      case 'acp': return await acp(rest, deps);
     }
     return 2;
   } catch (e) {
@@ -180,15 +187,17 @@ const REASONS: Record<Reason, string> = {
   'missing-profile': 'the account chosen for this folder no longer exists',
 };
 
+/** Tách `--as <profile>`, chỉ nhận ở đầu, để cờ của claude (kể cả cờ trùng tên) đi nguyên vẹn. */
+function takeAs(args: string[], deps: CliDeps): { profile?: Profile; rest: string[] } {
+  if (args[0] === '--as') return { profile: findProfile(deps, args[1]), rest: args.slice(2) };
+  if (args[0]?.startsWith('--as=')) return { profile: findProfile(deps, args[0].slice('--as='.length)), rest: args.slice(1) };
+  return { rest: args };
+}
+
 async function run(args: string[], deps: CliDeps): Promise<number> {
-  // Chỉ nhận --as ở đầu, để cờ của claude (kể cả cờ trùng tên) đi nguyên vẹn.
-  let profile: Profile;
-  let claudeArgs = args;
-  if (args[0] === '--as' || args[0]?.startsWith('--as=')) {
-    const name = args[0] === '--as' ? args[1] : args[0].slice('--as='.length);
-    profile = findProfile(deps, name);
-    claudeArgs = args.slice(args[0] === '--as' ? 2 : 1);
-  } else {
+  const { profile: chosen, rest: claudeArgs } = takeAs(args, deps);
+  let profile = chosen;
+  if (profile === undefined) {
     const res = current(deps);
     if (res.reason === 'missing-profile') deps.err(`cca: ${REASONS[res.reason]}; using ${res.profile.name}.`);
     profile = res.profile;
@@ -200,6 +209,38 @@ async function run(args: string[], deps: CliDeps): Promise<number> {
     deps.err(dim(`● Claude as ${profile.name}${email ? ` (${email})` : ' (not signed in)'}`, deps.color));
   }
   return deps.spawn(cli, claudeArgs, configDirEnv(profile), 'inherit');
+}
+
+/**
+ * Chạy adapter ACP cho Agent Panel của Zed bằng tài khoản của thư mục (Zed chạy lệnh này trong thư mục project). Zed nói
+ * giao thức qua stdin/stdout nên ở đây chỉ được in ra stderr. Khi đăng nhập, Zed chạy lại lệnh này với `--cli auth login`
+ * phía sau, nên tham số còn lại được chuyển nguyên.
+ *
+ * Hồ sơ đã gắn mà không còn thì dừng, khác `run`: trong Zed không ai thấy cảnh báo, còn lỗi lúc khởi động thì Zed hiện ra.
+ * Adapter chạy ngoài thư mục project để `npx` và `cmd.exe` không đọc `.npmrc` hay chạy file của repo lạ; Zed gửi thư mục
+ * project riêng cho từng cuộc trò chuyện. Dùng `~/.claude-profiles` thay vì home, vì ở home thì `~/.claude/settings.json` của
+ * Mặc định bị đọc thành thiết lập project của tài khoản khác. Chưa có thư mục đó thì chỉ có Mặc định, nên home là được.
+ *
+ * Zed chép stderr vào file log trên đĩa, nên email chỉ in khi stderr là terminal.
+ */
+async function acp(args: string[], deps: CliDeps): Promise<number> {
+  const { profile: chosen, rest } = takeAs(args, deps);
+  const res = current(deps);
+  if (chosen === undefined && res.reason === 'missing-profile') {
+    throw new CliError(`${REASONS[res.reason]} (${res.folder ?? deps.cwd}). Run "cca use <profile>" there, then start the agent again.`);
+  }
+  const profile = chosen ?? res.profile;
+  const command = acpCommand((name) => deps.findTool(name));
+  if (command === undefined) {
+    throw new CliError(`Could not find npx or claude-agent-acp on PATH. Install Node.js 22 or later, or run "npm install -g ${ACP_PACKAGE}".`);
+  }
+  await prepare(deps, profile);
+  const { email } = await deps.readInfo(profile);
+  const account = email === undefined ? ' (not signed in)' : deps.tty ? ` (${email})` : '';
+  deps.err(`cca: Claude as ${profile.name}${account}`);
+  const root = profilesRoot(deps.home);
+  const cwd = deps.dirExists(root) ? root : deps.home;
+  return deps.spawn(command.cli, [...command.args, ...rest], configDirEnv(profile), 'inherit', cwd);
 }
 
 /** Mỗi hồ sơ một dòng căn cột: tên, email, loại gói, quota đã lưu; `mark` thêm chữ đứng trước tên. */
@@ -257,7 +298,7 @@ async function use(args: string[], deps: CliDeps): Promise<number> {
   }
   await prepare(deps, profile);
   await deps.bindings.set(folder, profile.id);
-  deps.out(`${folder} now uses ${label(profile, deps)}. Open VS Code windows pick this up after a reload.`);
+  deps.out(`${folder} now uses ${label(profile, deps)}. Open VS Code windows pick this up after a reload, Zed after a restart.`);
   return 0;
 }
 

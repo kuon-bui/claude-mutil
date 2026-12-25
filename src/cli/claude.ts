@@ -9,23 +9,32 @@ function envValue(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.Platfor
 }
 
 /**
- * Tìm `claude` trên PATH, trả đường dẫn đầy đủ. `.cmd`/`.bat` (bản cài bằng npm trên Windows) cũng trả đường dẫn đầy
+ * Tìm lệnh `name` trên PATH, trả đường dẫn đầy đủ. `.cmd`/`.bat` (bản cài bằng npm trên Windows) cũng trả đường dẫn đầy
  * đủ: tên trần thì `cmd.exe` tìm trong thư mục hiện tại trước, nên một `claude.bat` trong repo lạ sẽ được chạy.
+ * `absoluteOnly`: bỏ qua mục PATH tương đối (`node_modules/.bin`), cần khi lệnh sẽ chạy từ thư mục khác thư mục hiện tại.
  */
-export function findClaude(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, exists: (p: string) => boolean): string | undefined {
+export function findOnPath(
+  name: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform, exists: (p: string) => boolean, absoluteOnly = false,
+): string | undefined {
   const p = platform === 'win32' ? path.win32 : path.posix;
   const dirs = (envValue(env, 'PATH', platform) ?? '').split(p.delimiter).filter(Boolean);
   const exts = platform === 'win32'
     ? (envValue(env, 'PATHEXT', platform) ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
     : [''];
   for (const dir of dirs) {
+    if (absoluteOnly && !p.isAbsolute(dir)) continue;
     for (const ext of exts) {
-      const file = p.join(dir, `claude${ext.toLowerCase()}`);
+      const file = p.join(dir, `${name}${ext.toLowerCase()}`);
       if (!exists(file)) continue;
       if (platform !== 'win32' || ['.exe', '.com', '.cmd', '.bat'].includes(ext.toLowerCase())) return file;
     }
   }
   return undefined;
+}
+
+/** `claude` trên PATH. */
+export function findClaude(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, exists: (p: string) => boolean): string | undefined {
+  return findOnPath('claude', env, platform, exists);
 }
 
 function versionOf(dirName: string): number[] {
@@ -100,10 +109,11 @@ export function cmdLine(cli: string, args: string[]): string {
  * Chạy `claude` với `CLAUDE_CONFIG_DIR = configDir` (`null`: gỡ biến), trả mã thoát (lỗi khởi chạy: 127).
  * `inherit`: claude dùng chính terminal này; Ctrl+C đi tới claude, tiến trình cha bỏ qua cho tới khi claude thoát.
  * `.cmd`/`.bat` chạy qua `cmd.exe` với dòng lệnh từ `cmdLine` (ném lỗi ngay nếu tham số không truyền được).
+ * `cwd`: thư mục chạy, mặc định là thư mục hiện tại.
  */
 export function spawnClaude(
   cli: string, args: string[], configDir: string | null, stdio: 'inherit' | 'ignore',
-  baseEnv: NodeJS.ProcessEnv = process.env,
+  baseEnv: NodeJS.ProcessEnv = process.env, cwd?: string,
 ): Promise<number> {
   const env = { ...baseEnv };
   for (const key of Object.keys(env)) if (key.toUpperCase() === 'CLAUDE_CONFIG_DIR') delete env[key];
@@ -113,8 +123,8 @@ export function spawnClaude(
   if (stdio === 'inherit') process.on('SIGINT', ignoreSigint);
   return new Promise<number>((resolve) => {
     const child = line !== undefined
-      ? spawn(line, { env, stdio, shell: true, windowsHide: stdio === 'ignore' })
-      : spawn(cli, args, { env, stdio, windowsHide: stdio === 'ignore' });
+      ? spawn(line, { cwd, env, stdio, shell: true, windowsHide: stdio === 'ignore' })
+      : spawn(cli, args, { cwd, env, stdio, windowsHide: stdio === 'ignore' });
     child.on('error', () => resolve(127));
     child.on('close', (code, signal) => resolve(code ?? (signal ? 128 : 1)));
   }).finally(() => {

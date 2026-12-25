@@ -2,10 +2,11 @@ import { expect, test } from 'vitest';
 import type { AccountInfo } from '../../src/accountInfo';
 import { BindingStore } from '../../src/bindingStore';
 import { runCli, type CliDeps } from '../../src/cli/commands';
+import { profilesRoot } from '../../src/paths';
 import { ProfileStore, type Profile } from '../../src/profileStore';
 import { memoryStore } from '../helpers/memoryStore';
 
-interface SpawnCall { cli: string; args: string[]; configDir: string | null; stdio: string }
+interface SpawnCall { cli: string; args: string[]; configDir: string | null; stdio: string; cwd?: string }
 
 function makeDeps(over: Partial<CliDeps> = {}) {
   const mem = memoryStore();
@@ -19,8 +20,9 @@ function makeDeps(over: Partial<CliDeps> = {}) {
     profiles: new ProfileStore(mem, '/home/u'), bindings: new BindingStore(mem, 'linux'),
     out: (s) => out.push(s), err: (s) => err.push(s), color: false, tty: false,
     findCli: () => '/usr/bin/claude',
-    spawn: async (cli, args, configDir, stdio) => {
-      spawns.push({ cli, args, configDir, stdio });
+    findTool: (name) => (name === 'claude-agent-acp' ? '/usr/bin/claude-agent-acp' : undefined),
+    spawn: async (cli, args, configDir, stdio, cwd) => {
+      spawns.push({ cli, args, configDir, stdio, ...(cwd === undefined ? {} : { cwd }) });
       return 0;
     },
     prepare: async () => [],
@@ -248,4 +250,110 @@ test('file trạng thái hỏng: mọi lệnh (trừ help) báo lỗi, không ch
   expect(t.spawns).toEqual([]);
   expect(t.err.join('\n')).toMatch(/not valid JSON/);
   expect(await runCli(['--version'], t.deps)).toBe(0);
+});
+
+test('acp: chạy adapter bằng hồ sơ gắn với thư mục, ngoài thư mục project, không in gì ra stdout', async () => {
+  const t = makeDeps();
+  const work = await t.deps.profiles.add('Work');
+  await t.deps.bindings.set('/repo', work.id);
+  t.emails.set(work.id, 'me@corp.com');
+  expect(await runCli(['acp'], t.deps)).toBe(0);
+  expect(t.spawns).toEqual([
+    { cli: '/usr/bin/claude-agent-acp', args: [], configDir: work.configDir, stdio: 'inherit', cwd: profilesRoot('/home/u') },
+  ]);
+  expect(t.out).toEqual([]);
+  expect(t.err).toEqual(['cca: Claude as Work']);
+});
+
+test('acp: tham số đăng nhập Zed thêm vào tới adapter nguyên vẹn, đúng hồ sơ', async () => {
+  const t = makeDeps();
+  const work = await t.deps.profiles.add('Work');
+  await t.deps.bindings.set('/repo', work.id);
+  await runCli(['acp', '--cli', 'auth', 'login', '--claudeai'], t.deps);
+  expect(t.spawns[0]).toMatchObject({ args: ['--cli', 'auth', 'login', '--claudeai'], configDir: work.configDir });
+});
+
+test('acp --as chọn hồ sơ, tham số npx đứng trước tham số adapter', async () => {
+  const t = makeDeps({ findTool: (name) => (name === 'npx' ? '/usr/bin/npx' : undefined) });
+  const work = await t.deps.profiles.add('Work');
+  await runCli(['acp', '--as', 'work', '--hide-claude-auth'], t.deps);
+  expect(t.spawns[0]).toMatchObject({
+    cli: '/usr/bin/npx', configDir: work.configDir,
+    args: ['-y', '@agentclientprotocol/claude-agent-acp@latest', '--hide-claude-auth'],
+  });
+});
+
+test('acp: thư mục chưa gắn thì dùng Mặc định', async () => {
+  const t = makeDeps();
+  await t.deps.profiles.add('Work');
+  expect(await runCli(['acp'], t.deps)).toBe(0);
+  expect(t.spawns[0].configDir).toBeNull();
+});
+
+test('acp: hồ sơ đã gắn không còn thì dừng, không âm thầm dùng Mặc định', async () => {
+  const t = makeDeps({ dirExists: () => false });
+  const work = await t.deps.profiles.add('Work');
+  await t.deps.bindings.set('/repo', work.id);
+  expect(await runCli(['acp'], t.deps)).toBe(1);
+  expect(t.spawns).toEqual([]);
+  expect(t.out).toEqual([]);
+  expect(t.err.join('\n')).toMatch(/no longer exists.*cca use/);
+});
+
+test('acp: không có adapter lẫn npx thì mã 1 kèm cách cài', async () => {
+  const t = makeDeps({ findTool: () => undefined });
+  expect(await runCli(['acp'], t.deps)).toBe(1);
+  expect(t.err.join('\n')).toMatch(/npm install -g @agentclientprotocol\/claude-agent-acp/);
+});
+
+test('acp: trả mã thoát của adapter; file trạng thái hỏng thì không chạy', async () => {
+  expect(await runCli(['acp'], makeDeps({ spawn: async () => 7 }).deps)).toBe(7);
+  const t = makeDeps({ checkState: () => { throw new Error('state.json is not valid JSON'); } });
+  expect(await runCli(['acp'], t.deps)).toBe(1);
+  expect(t.spawns).toEqual([]);
+});
+
+test('acp: email chỉ in khi stderr là terminal (Zed ghi stderr vào file log)', async () => {
+  const t = makeDeps({ tty: true });
+  t.emails.set('default', 'me@x.com');
+  await runCli(['acp'], t.deps);
+  expect(t.err).toEqual(['cca: Claude as Default (me@x.com)']);
+});
+
+test('acp: chưa có ~/.claude-profiles thì adapter chạy từ home', async () => {
+  const t = makeDeps({ dirExists: () => false });
+  await runCli(['acp'], t.deps);
+  expect(t.spawns[0]).toMatchObject({ configDir: null, cwd: '/home/u' });
+});
+
+test('acp: xoá hồ sơ bằng cca thì thư mục trở về Mặc định và có báo ở stderr', async () => {
+  const t = makeDeps();
+  const work = await t.deps.profiles.add('Work');
+  await t.deps.bindings.set('/repo', work.id);
+  await runCli(['remove', 'Work', '--yes'], t.deps);
+  expect(await runCli(['acp'], t.deps)).toBe(0);
+  expect(t.spawns[0].configDir).toBeNull();
+  expect(t.err.join('\n')).toMatch(/Claude as Default/);
+});
+
+test.each(['run', 'acp'])('%s: --as thiếu tên hoặc sai tên thì dừng, không chạy bằng hồ sơ của thư mục', async (command) => {
+  const t = makeDeps();
+  expect(await runCli([command, '--as'], t.deps)).toBe(2);
+  expect(await runCli([command, '--as='], t.deps)).toBe(2);
+  expect(await runCli([command, '--as', 'nope'], t.deps)).toBe(1);
+  expect(await runCli([command, '--as=nope'], t.deps)).toBe(1);
+  expect(t.spawns).toEqual([]);
+  const work = await t.deps.profiles.add('Work');
+  await runCli([command, '--as=work', 'x'], t.deps);
+  expect(t.spawns[0]).toMatchObject({ args: ['x'], configDir: work.configDir });
+});
+
+test('acp --as vẫn chạy khi hồ sơ gắn với thư mục đã mất', async () => {
+  const t = makeDeps();
+  const work = await t.deps.profiles.add('Work');
+  await t.deps.bindings.set('/repo', 'da-mat');
+  expect(await runCli(['acp'], t.deps)).toBe(1);
+  expect(await runCli(['acp', '--as', 'work'], t.deps)).toBe(0);
+  expect(t.spawns).toHaveLength(1);
+  expect(t.spawns[0].configDir).toBe(work.configDir);
 });
