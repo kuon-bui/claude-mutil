@@ -1,5 +1,8 @@
 import { expect, test } from 'vitest';
-import { cmdLine, fallbackClaude, findClaude, needsShell, quoteForCmd } from '../../src/cli/claude';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { cmdLine, fallbackClaude, findClaude, findOnPath, needsShell, quoteForCmd, spawnClaude } from '../../src/cli/claude';
 
 const has = (...files: string[]) => (p: string) => files.includes(p);
 
@@ -72,4 +75,42 @@ test('needsShell chỉ với .cmd/.bat', () => {
   expect(needsShell('C:\\x\\claude.bat')).toBe(true);
   expect(needsShell('C:\\x\\claude.exe')).toBe(false);
   expect(needsShell('/usr/bin/claude')).toBe(false);
+});
+
+test('findOnPath tìm lệnh khác claude, trên Windows trả .cmd kèm đường dẫn đầy đủ', () => {
+  expect(findOnPath('npx', { Path: 'C:\\node' }, 'win32', has('C:\\node\\npx', 'C:\\node\\npx.cmd'))).toBe('C:\\node\\npx.cmd');
+  expect(findOnPath('npx', { PATH: '/usr/bin' }, 'linux', has('/usr/bin/claude'))).toBeUndefined();
+});
+
+test('spawnClaude chạy trong thư mục được chỉ định, với CLAUDE_CONFIG_DIR của hồ sơ', async () => {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cca-spawn-')));
+  try {
+    const script = "require('fs').writeFileSync('seen.json', JSON.stringify([process.cwd(), process.env.CLAUDE_CONFIG_DIR]))";
+    expect(await spawnClaude(process.execPath, ['-e', script], '/cfg/work', 'ignore', process.env, dir)).toBe(0);
+    const [cwd, configDir] = JSON.parse(fs.readFileSync(path.join(dir, 'seen.json'), 'utf8')) as string[];
+    expect(fs.realpathSync.native(cwd)).toBe(dir);
+    expect(configDir).toBe('/cfg/work');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('findOnPath với absoluteOnly bỏ qua mục PATH tương đối', () => {
+  const exists = has('node_modules/.bin/npx', '/usr/bin/npx');
+  const env = { PATH: 'node_modules/.bin:/usr/bin' };
+  expect(findOnPath('npx', env, 'linux', exists)).toBe('node_modules/.bin/npx');
+  expect(findOnPath('npx', env, 'linux', exists, true)).toBe('/usr/bin/npx');
+});
+
+test.runIf(process.platform === 'win32')('spawnClaude chạy .cmd trong thư mục được chỉ định', async () => {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cca spawn-')));
+  try {
+    const work = path.join(dir, 'work');
+    fs.mkdirSync(work);
+    fs.writeFileSync(path.join(dir, 'tool.cmd'), '@echo %CLAUDE_CONFIG_DIR%> "seen.txt"\r\n');
+    expect(await spawnClaude(path.join(dir, 'tool.cmd'), [], 'C:\\cfg\\work', 'ignore', process.env, work)).toBe(0);
+    expect(fs.readFileSync(path.join(work, 'seen.txt'), 'utf8').trim()).toBe('C:\\cfg\\work');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

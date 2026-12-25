@@ -7,7 +7,7 @@ import { FileStore } from '../fileStore';
 import { externalDefaultDir, stateFile } from '../paths';
 import { DEFAULT_PROFILE_ID, ProfileStore } from '../profileStore';
 import { prepareProfileDir, removeProfileDir } from '../sharedLinks';
-import { fallbackClaude, findClaude, spawnClaude } from './claude';
+import { fallbackClaude, findClaude, findOnPath, spawnClaude } from './claude';
 import { pick } from './pick';
 import { runCli, type CliDeps } from './commands';
 
@@ -53,7 +53,8 @@ async function main(): Promise<number> {
     color: Boolean(process.stdout.isTTY) && env.NO_COLOR === undefined && env.TERM !== 'dumb',
     tty: Boolean(process.stderr.isTTY),
     findCli: () => findClaude(env, platform, isFile) ?? fallbackClaude(home, platform, readdir, isFile),
-    spawn: (cli, args, configDir, stdio) => spawnClaude(cli, args, configDir, stdio),
+    findTool: (name) => findOnPath(name, env, platform, isFile, true),
+    spawn: (cli, args, configDir, stdio, cwd) => spawnClaude(cli, args, configDir, stdio, env, cwd),
     prepare: (p) => prepareProfileDir(p, profiles.get(DEFAULT_PROFILE_ID)!.configDir, platform),
     removeDir: removeProfileDir,
     dirExists: fs.existsSync,

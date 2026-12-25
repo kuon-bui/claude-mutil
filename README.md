@@ -46,11 +46,67 @@ When you open a project that has no account yet, the extension asks once (the Ac
 | `cca add <name>` / `cca login <profile>` | Creates an account and signs in, or signs in again, in this terminal (`claude auth login`). |
 | `cca rename <profile> <new name>` / `cca remove <profile> [--yes]` | Renames or deletes an account, the same way the Accounts tab does. |
 | `cca usage [<profile> \| --all]` | Fetches the latest quota (`claude -p /usage`) and shows it. |
+| `cca acp [--as <profile>]` | Runs the Claude agent for Zed with this folder's account. Zed starts it for you; see [Zed](#zed). |
 | `cca env [<profile>] [--shell sh\|fish\|powershell\|cmd]` | Prints a command that sets `CLAUDE_CONFIG_DIR` in the current shell, e.g. `eval "$(cca env work)"` or `cca env work \| Invoke-Expression`. |
 
 `<profile>` is a profile name in any case, or its id.
 
 `cca` looks for `claude` on `PATH`. If it isn't there, it tries `~/.local/bin`, then the binary that ships with the Claude Code VS Code extension (the newest installed version). On Windows, a `claude.cmd` installed by npm runs through `cmd.exe`, so arguments containing `%` may be changed.
+
+## Zed
+
+Zed extensions can't add a status bar item or a page like the Accounts tab, so in Zed you use `cca` instead. It shares accounts and folder choices with VS Code.
+
+**Agent Panel.** Install `cca` as described above, then add one agent to your Zed settings (`zed: open settings file`). It works for every project on this computer: Zed starts it in the project folder, and `cca` picks that folder's account.
+
+macOS and Linux:
+
+```json
+"agent_servers": {
+  "claude-accounts": {
+    "type": "custom",
+    "command": "cca",
+    "args": ["acp"],
+    "env": { "ANTHROPIC_API_KEY": "" }
+  }
+}
+```
+
+Windows (use the path of your clone; with `cca` as the command, Zed's sign-in button can't start it, and the agent can't start either if PowerShell scripts are disabled):
+
+```json
+"agent_servers": {
+  "claude-accounts": {
+    "type": "custom",
+    "command": "node",
+    "args": ["C:/path/to/claude-mutil/dist/cli.js", "acp"],
+    "env": { "ANTHROPIC_API_KEY": "" }
+  }
+}
+```
+
+The empty `ANTHROPIC_API_KEY` stops an API key in your environment from replacing the chosen account. Put this in your user settings: Zed ignores `agent_servers` in a project's `.zed/settings.json`.
+
+Then start a new thread with **claude-accounts**. Options such as `default_config_options` from an existing `claude-acp` entry can be copied to this one.
+
+- `cca acp` runs [`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp), the adapter Zed uses for Claude. If it is on `PATH`, that copy is used; otherwise the latest version is downloaded with `npx`. It needs Node 22 or later. For a faster start, run `npm install -g @agentclientprotocol/claude-agent-acp`.
+- After `cca use`, restart Zed: a running agent keeps the account it started with.
+- If a project has several folders, the first one decides the account. Zed's sign-in button and the tasks below use the folder of the file you have open instead, so open a file from the first folder before using them, or run `cca login <profile>` and `cca use --folder <dir>` in a terminal.
+- A Git worktree is a different folder, so choose an account for it, or for a parent folder that contains all of them.
+- Deleting an account also clears its folder choices, so those folders go back to a parent folder's account or Default. If an account is still chosen but its folder is missing from disk, the agent stops with an error.
+- In SSH and WSL projects the agent runs on the remote machine: install `cca` there, add accounts and choose folders there, and set `agent_servers` in that machine's Zed settings.
+- `dev: open acp logs` shows which account the agent started with.
+
+**Tasks.** To choose an account or see quota from inside Zed, add these to `zed: open tasks` and run them with `task: spawn`:
+
+```json
+[
+  { "label": "Claude: choose account", "command": "cca use", "cwd": "$ZED_WORKTREE_ROOT" },
+  { "label": "Claude: quota", "command": "cca usage --all", "cwd": "$ZED_WORKTREE_ROOT" }
+]
+```
+
+On Windows, write `cca.cmd` instead of `cca` if PowerShell scripts are disabled.
 
 ## How it works
 
