@@ -16,8 +16,8 @@ const aInfo: AccountInfo = {
   usage: {
     fetchedAt: now - 12 * 60_000,
     limits: [
-      { label: 'Session (5h)', percent: 40, resetsAt: now + 70 * 60_000 },
-      { label: 'Weekly', percent: 7 },
+      { kind: 'session', label: 'Session (5h)', percent: 40, resetsAt: now + 70 * 60_000 },
+      { kind: 'weekly', label: 'Weekly', percent: 7 },
     ],
   },
 };
