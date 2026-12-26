@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.0](https://github.com/kuon-bui/claude-mutil/compare/v0.8.0...v0.9.0) (2026-12-26)
+
+
+### Features
+
+* add cca acp to run Zed's Claude agent with the project's account ([#25](https://github.com/kuon-bui/claude-mutil/issues/25)) ([942879e](https://github.com/kuon-bui/claude-mutil/commit/942879ed676f57910f5a0a83bbc1354d6fc7fbbf))
+* print accounts and quota as JSON with cca list and usage --json ([#26](https://github.com/kuon-bui/claude-mutil/issues/26)) ([1ee96e9](https://github.com/kuon-bui/claude-mutil/commit/1ee96e9fd38423c46e39667105cfce6e99b49301))
+* use the window's account for claude in terminals and add a cca use menu ([#23](https://github.com/kuon-bui/claude-mutil/issues/23)) ([4e2a53c](https://github.com/kuon-bui/claude-mutil/commit/4e2a53c72f1ea6033c2f2134a35f4da7ed668f8f))
+
 ## [0.8.0](https://github.com/kuon-bui/claude-mutil/compare/v0.7.0...v0.8.0) (2026-12-21)
 
 
