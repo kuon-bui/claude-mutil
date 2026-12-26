@@ -2,8 +2,10 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Profile } from './profileStore';
 
+/** `session` và `weekly` chặn cả tài khoản; `weekly_scoped` chỉ một model hoặc một nơi dùng. */
+export type LimitKind = 'session' | 'weekly' | 'weekly_scoped' | 'other';
 /** Một hạn mức trong quota của gói: phần trăm đã dùng và lúc đặt lại (ms từ epoch, nếu biết). */
-export interface UsageLimit { label: string; percent: number; resetsAt?: number }
+export interface UsageLimit { kind: LimitKind; label: string; percent: number; resetsAt?: number }
 /** Quota Claude Code lưu lần gần nhất, kèm thời điểm lấy (ms từ epoch). */
 export interface AccountUsage { fetchedAt: number; limits: UsageLimit[] }
 export interface AccountKind { label: string; organization?: string }
@@ -50,14 +52,22 @@ export async function readAccountEmail(profile: Profile, home: string): Promise<
 interface RawLimit { kind?: unknown; percent?: unknown; resets_at?: unknown; scope?: { model?: { display_name?: unknown } | null; surface?: unknown } | null }
 interface RawWindow { utilization?: unknown; resets_at?: unknown }
 
-const WINDOW_LABELS: Record<string, string> = {
-  five_hour: 'Session (5h)', seven_day: 'Weekly', seven_day_opus: 'Weekly (Opus)', seven_day_sonnet: 'Weekly (Sonnet)',
+const WINDOWS: Record<string, Pick<UsageLimit, 'kind' | 'label'>> = {
+  five_hour: { kind: 'session', label: 'Session (5h)' },
+  seven_day: { kind: 'weekly', label: 'Weekly' },
+  seven_day_opus: { kind: 'weekly_scoped', label: 'Weekly (Opus)' },
+  seven_day_sonnet: { kind: 'weekly_scoped', label: 'Weekly (Sonnet)' },
 };
 
 function time(value: unknown): number | undefined {
   if (typeof value !== 'string') return undefined;
   const ms = Date.parse(value);
   return Number.isNaN(ms) ? undefined : ms;
+}
+
+function limitKind(kind: unknown): LimitKind {
+  if (kind === 'weekly_all') return 'weekly';
+  return kind === 'session' || kind === 'weekly_scoped' ? kind : 'other';
 }
 
 function limitLabel(l: RawLimit): string {
@@ -84,11 +94,11 @@ function parseUsage(data: unknown): AccountUsage | undefined {
   if (Array.isArray(u.limits)) {
     limits = (u.limits as RawLimit[])
       .filter((l) => l && typeof l.percent === 'number' && typeof l.kind === 'string')
-      .map((l) => ({ label: limitLabel(l), percent: l.percent as number, resetsAt: time(l.resets_at) }));
+      .map((l) => ({ kind: limitKind(l.kind), label: limitLabel(l), percent: l.percent as number, resetsAt: time(l.resets_at) }));
   } else {
-    limits = Object.entries(WINDOW_LABELS).flatMap(([key, label]) => {
+    limits = Object.entries(WINDOWS).flatMap(([key, window]) => {
       const w = u[key] as RawWindow | null | undefined;
-      return w && typeof w.utilization === 'number' ? [{ label, percent: w.utilization, resetsAt: time(w.resets_at) }] : [];
+      return w && typeof w.utilization === 'number' ? [{ ...window, percent: w.utilization, resetsAt: time(w.resets_at) }] : [];
     });
   }
   return limits.length > 0 ? { fetchedAt: cache.fetchedAtMs, limits } : undefined;

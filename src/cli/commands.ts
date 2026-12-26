@@ -10,6 +10,7 @@ import type { Profile, ProfileStore } from '../profileStore';
 import { configDirEnv, createUsageRefresher } from '../usageRefresh';
 import { ACP_PACKAGE, acpCommand } from './acp';
 import { bold, columns, dim, paint, quotaLines, quotaSummary } from './format';
+import { JSON_SCHEMA_VERSION, accountJson, type AccountJson, type AccountsJson } from './json';
 import { nearestBinding, resolveForCwd, type CwdResolution } from './resolve';
 
 /** Mọi thứ CLI cần từ bên ngoài; `main.ts` dựng bản thật, test truyền bản giả. */
@@ -56,7 +57,7 @@ Profiles and folder choices are shared with the Claude Account Profiles VS Code 
 
 Commands:
   cca [run] [--as <profile>] [claude args...]   Start claude with this folder's account (or --as)
-  cca list                                      Show accounts, sign-in, plan and quota
+  cca list [--json] [--folder <dir>]            Show accounts, sign-in, plan and quota
   cca status                                    Show which account this folder uses and why
   cca use [<profile>] [--folder <dir>]          Use <profile> for this folder (and its subfolders);
                                                 without a name, choose from a menu
@@ -65,14 +66,14 @@ Commands:
   cca login <profile>                           Sign in to <profile> again
   cca rename <profile> <new name>               Rename an account
   cca remove <profile> [--yes]                  Delete an account (history stays shared)
-  cca usage [<profile> | --all]                 Fetch the latest quota and show it
+  cca usage [<profile> | --all] [--json]        Fetch the latest quota and show it
   cca env [<profile>] [--shell sh|fish|powershell|cmd]
                                                 Print a command that sets CLAUDE_CONFIG_DIR in this shell
   cca acp [--as <profile>]                      Run the Claude agent for Zed with this folder's account
                                                 (started by Zed; see the README)
   cca help | --version
 
-<profile> is a profile name (any case) or id. Arguments that start with "-" go straight to claude: "cca -c".`;
+--json prints one JSON object for other programs to read. <profile> is a profile name (any case) or id. Arguments that start with "-" go straight to claude: "cca -c".`;
 
 const COMMANDS = new Set(['run', 'list', 'ls', 'status', 'use', 'forget', 'add', 'login', 'rename', 'remove', 'rm', 'usage', 'env', 'acp', 'help']);
 
@@ -96,7 +97,7 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     }
     switch (first) {
       case 'run': return await run(rest, deps);
-      case 'list': case 'ls': return await list(deps);
+      case 'list': case 'ls': return await list(rest, deps);
       case 'status': return await status(deps);
       case 'use': return await use(rest, deps);
       case 'forget': return await forget(rest, deps);
@@ -260,8 +261,32 @@ async function accountRows(deps: CliDeps, profiles: Profile[], mark: (p: Profile
   return columns(rows);
 }
 
-async function list(deps: CliDeps): Promise<number> {
-  const active = current(deps).profile.id;
+/** In đúng một JSON ra stdout; mọi thông báo khác của lệnh có `--json` phải ra stderr. */
+function printJson(deps: CliDeps, folder: string, accounts: AccountJson[]): void {
+  const res = resolutionFor(deps, folder);
+  const body: AccountsJson = {
+    schemaVersion: JSON_SCHEMA_VERSION,
+    active: { id: res.profile.id, reason: res.reason, folder: res.folder ?? folder },
+    accounts,
+  };
+  deps.out(JSON.stringify(body));
+}
+
+async function readJson(deps: CliDeps, profile: Profile, refreshed?: boolean): Promise<AccountJson> {
+  const available = profile.isDefault || deps.dirExists(profile.configDir);
+  return accountJson(profile, available ? await deps.readInfo(profile) : undefined, refreshed);
+}
+
+async function list(args: string[], deps: CliDeps): Promise<number> {
+  const { set: json, rest: afterJson } = takeFlag(args, '--json');
+  const { value, rest } = takeOption(afterJson, '--folder');
+  noExtra(rest);
+  const folder = folderArg(deps, value);
+  if (json) {
+    printJson(deps, folder, await Promise.all(deps.profiles.list().map((p) => readJson(deps, p))));
+    return 0;
+  }
+  const active = resolutionFor(deps, folder).profile.id;
   for (const line of await accountRows(deps, deps.profiles.list(), (p) => (p.id === active ? '* ' : '  '))) deps.out(line);
   deps.out(dim('* = account for this folder', deps.color));
   return 0;
@@ -380,14 +405,32 @@ async function remove(args: string[], deps: CliDeps): Promise<number> {
   return 0;
 }
 
+function usageRefresher(deps: CliDeps, cli: string | undefined) {
+  return createUsageRefresher({
+    findCli: async () => cli,
+    run: async (c, a, dir) => (await deps.spawn(c, a, dir, 'ignore')) === 0,
+  });
+}
+
 async function usage(args: string[], deps: CliDeps): Promise<number> {
-  const { set: all, rest } = takeFlag(args, '--all');
+  const { set: json, rest: afterJson } = takeFlag(args, '--json');
+  const { value, rest: afterFolder } = takeOption(afterJson, '--folder');
+  const { set: all, rest } = takeFlag(afterFolder, '--all');
+  const folder = folderArg(deps, value);
   let targets: Profile[];
   if (all) {
     noExtra(rest);
-    targets = deps.profiles.list().filter((p) => p.isDefault || deps.dirExists(p.configDir));
+    targets = deps.profiles.list().filter((p) => json || p.isDefault || deps.dirExists(p.configDir));
   } else {
-    targets = [rest.length > 0 ? findProfile(deps, rest.join(' ')) : current(deps).profile];
+    targets = [rest.length > 0 ? findProfile(deps, rest.join(' ')) : resolutionFor(deps, folder).profile];
+  }
+  if (json) {
+    const refresher = usageRefresher(deps, deps.findCli());
+    printJson(deps, folder, await Promise.all(targets.map(async (p) => {
+      const signedIn = (await readJson(deps, p)).signedIn;
+      return readJson(deps, p, signedIn && (await refresher.refresh(p)) === 'ok');
+    })));
+    return 0;
   }
   const signedIn: Profile[] = [];
   for (const p of targets) if ((await deps.readInfo(p)).email) signedIn.push(p);
@@ -395,11 +438,7 @@ async function usage(args: string[], deps: CliDeps): Promise<number> {
     deps.err(`cca: ${targets.length === 1 ? `${targets[0].name} is not signed in` : 'no account is signed in'}.`);
     return 1;
   }
-  const cli = requireCli(deps);
-  const refresher = createUsageRefresher({
-    findCli: async () => cli,
-    run: async (c, a, dir) => (await deps.spawn(c, a, dir, 'ignore')) === 0,
-  });
+  const refresher = usageRefresher(deps, requireCli(deps));
   const results = await Promise.all(signedIn.map((p) => refresher.refresh(p)));
   let failed = false;
   for (const [i, p] of signedIn.entries()) {

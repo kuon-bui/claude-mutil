@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import type { AccountUsage } from '../src/accountInfo';
 import type { Reason } from '../src/activeProfile';
 import type { Profile } from '../src/profileStore';
 import { refreshLine, statusView } from '../src/statusBar';
@@ -64,13 +65,13 @@ test('thiết lập claudeCode.environmentVariables đang ép CLAUDE_CONFIG_DIR:
 
 test('có quota: bảng hạn mức, thời gian đến lúc đặt lại và lúc cập nhật trong tooltip', () => {
   const now = Date.parse('2026-11-16T04:20:00Z');
-  const usage = {
+  const usage: AccountUsage = {
     fetchedAt: now - 12 * 60_000,
     limits: [
-      { label: 'Session (5h)', percent: 40, resetsAt: now + 70 * 60_000 },
-      { label: 'Weekly', percent: 7.4, resetsAt: now + (5 * 24 + 3) * 3_600_000 },
-      { label: 'Weekly (Fable)', percent: 100 },
-      { label: 'Old', percent: 55, resetsAt: now - 1 },
+      { kind: 'session', label: 'Session (5h)', percent: 40, resetsAt: now + 70 * 60_000 },
+      { kind: 'weekly', label: 'Weekly', percent: 7.4, resetsAt: now + (5 * 24 + 3) * 3_600_000 },
+      { kind: 'weekly_scoped', label: 'Weekly (Fable)', percent: 100 },
+      { kind: 'other', label: 'Old', percent: 55, resetsAt: now - 1 },
     ],
   };
   expect(statusView(res(def, 'bound'), 'me@x.com', false, undefined, usage, now).tooltip).toBe([
@@ -88,7 +89,7 @@ test('có quota: bảng hạn mức, thời gian đến lúc đặt lại và l�
 });
 
 test('quota vừa cập nhật; thiết lập đè thì tooltip không kèm quota', () => {
-  const usage = { fetchedAt: 1000, limits: [{ label: 'Weekly', percent: 0, resetsAt: 1000 + 2 * 3_600_000 }] };
+  const usage: AccountUsage = { fetchedAt: 1000, limits: [{ kind: 'weekly', label: 'Weekly', percent: 0, resetsAt: 1000 + 2 * 3_600_000 }] };
   expect(statusView(res(def, 'bound'), 'me@x.com', true, undefined, usage, 1000).tooltip)
     .toBe('me@x.com\n\n| Quota | | Used | Resets |\n|:--|:--|--:|:--|\n| Weekly | ▱▱▱▱▱▱▱▱▱▱ | 0% | in 2h |\n\nUpdated just now');
   expect(statusView(res(def, 'bound'), 'me@x.com', true, 'D:\\khac', usage, 1000).tooltip).not.toContain('Quota');
